@@ -1,15 +1,20 @@
 package com.example.core.document
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 import java.util.zip.InflaterInputStream
 
 data class ParsedPdfPage(
@@ -26,6 +31,9 @@ data class ParsedPdfDocument(
 )
 
 object PdfParsingEngine {
+    private const val MIN_SEARCHABLE_TEXT_CHARS = 40
+    private const val OCR_MAX_SCALE = 2.5f
+    private const val OCR_MAX_PIXELS = 9_000_000.0
 
     suspend fun parsePdf(context: Context, uri: Uri, titleHint: String): ParsedPdfDocument = withContext(Dispatchers.IO) {
         val tempFile = File(context.cacheDir, "temp_pdf_${System.currentTimeMillis()}.pdf")
@@ -37,45 +45,80 @@ object PdfParsingEngine {
             } ?: throw IllegalArgumentException("Could not open input stream for URI: $uri")
 
             val pdfBytes = tempFile.readBytes()
-            val parcelFileDescriptor = ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
-            val renderer = PdfRenderer(parcelFileDescriptor)
-            val pageCount = renderer.pageCount
-            renderer.close()
-            parcelFileDescriptor.close()
-
-            val extractedPageTexts = extractPdfTextByStreams(pdfBytes, pageCount)
             val pages = mutableListOf<ParsedPdfPage>()
             val fullTextBuilder = StringBuilder()
 
-            for (i in 1..pageCount) {
-                val rawPageText = extractedPageTexts.getOrNull(i - 1)?.trim().orEmpty()
-                val pageText = if (rawPageText.isNotBlank()) {
-                    rawPageText
-                } else {
-                    "Page $i: Scanned or visual lecture material. Title: $titleHint."
-                }
-                val isScanned = rawPageText.isBlank() || rawPageText.length < 40
+            ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY).use { descriptor ->
+                PdfRenderer(descriptor).use { renderer ->
+                    val pageCount = renderer.pageCount
+                    val extractedPageTexts = extractPdfTextByStreams(pdfBytes, pageCount)
 
-                pages.add(
-                    ParsedPdfPage(
-                        pageNumber = i,
-                        text = pageText,
-                        isScanned = isScanned
+                    for (pageIndex in 0 until pageCount) {
+                        val rawPageText = extractedPageTexts.getOrNull(pageIndex)?.trim().orEmpty()
+                        val isScanned = rawPageText.length < MIN_SEARCHABLE_TEXT_CHARS
+                        val pageText = if (isScanned) {
+                            try {
+                                recognizePage(renderer, pageIndex)
+                                    .ifBlank { rawPageText }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                rawPageText
+                            }
+                        } else {
+                            rawPageText
+                        }
+
+                        pages.add(
+                            ParsedPdfPage(
+                                pageNumber = pageIndex + 1,
+                                text = pageText,
+                                isScanned = isScanned
+                            )
+                        )
+                        if (pageText.isNotBlank()) {
+                            fullTextBuilder.append("\n\n--- Page ${pageIndex + 1} ---\n$pageText")
+                        }
+                    }
+
+                    ParsedPdfDocument(
+                        title = titleHint,
+                        pageCount = pageCount,
+                        pages = pages,
+                        fullText = fullTextBuilder.toString().trim()
                     )
-                )
-                fullTextBuilder.append("\n\n--- Page $i ---\n$pageText")
+                }
             }
-
-            ParsedPdfDocument(
-                title = titleHint,
-                pageCount = pageCount.coerceAtLeast(1),
-                pages = pages,
-                fullText = fullTextBuilder.toString().trim()
-            )
         } finally {
             if (tempFile.exists()) {
                 tempFile.delete()
             }
+        }
+    }
+
+    private suspend fun recognizePage(renderer: PdfRenderer, pageIndex: Int): String {
+        val page = renderer.openPage(pageIndex)
+        try {
+            val sourceWidth = page.width
+            val sourceHeight = page.height
+            val pixelScale = minOf(
+                OCR_MAX_SCALE,
+                sqrt(OCR_MAX_PIXELS / (sourceWidth.toDouble() * sourceHeight.toDouble())).toFloat()
+            )
+            val bitmap = Bitmap.createBitmap(
+                (sourceWidth * pixelScale).roundToInt().coerceAtLeast(1),
+                (sourceHeight * pixelScale).roundToInt().coerceAtLeast(1),
+                Bitmap.Config.ARGB_8888
+            )
+            try {
+                val transform = Matrix().apply { setScale(pixelScale, pixelScale) }
+                page.render(bitmap, null, transform, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                return OcrEngine.recognizeText(bitmap).extractedText
+            } finally {
+                bitmap.recycle()
+            }
+        } finally {
+            page.close()
         }
     }
 
