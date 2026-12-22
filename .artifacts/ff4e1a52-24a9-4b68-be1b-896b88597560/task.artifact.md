@@ -1,0 +1,5 @@
+- [x] Update Database Entity, Migration (4 -> 5), and Domain Models for chapterNumber and semesters
+- [x] Implement course CRUD, Uncategorized handling, and document movement in LearnovaRepository
+- [x] Revamp WorkspacesScreen with horizontal course cards (`LazyRow`), vertical semester sections, course management, and chapter sorting
+- [x] Add course and chapter filtering to AI Tutor ChatScreen
+- [x] Build app and run unit tests (56 passed, 0 failed)

@@ -1,0 +1,5 @@
+- [ ] Fix slide search so "time parameters" retrieves slide 20 (`RAGEngine.kt`, `LearnovaUnitTest.kt`)
+- [ ] Configure model name (`gemini-3.8-flash`) and App Check initialization (`AcademicModels.kt`, `MainActivity.kt`)
+- [ ] Implement Online AI inference and student permission flow (`LearnovaRepository.kt`)
+- [ ] Update Chat UI for Online AI badges, permission dialog, and offline messaging (`ChatScreen.kt`)
+- [ ] Run unit tests and verify on Android device (online and offline)

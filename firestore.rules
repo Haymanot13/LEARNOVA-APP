@@ -1,0 +1,50 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /students/{studentUid} {
+      function isOwner() {
+        return request.auth != null && request.auth.uid == studentUid;
+      }
+
+      function hasOnlyStudentProfileFields() {
+        return request.resource.data.keys().hasOnly([
+          'uid', 'fullName', 'username', 'studentId', 'email', 'createdAt'
+        ]);
+      }
+
+      allow read: if isOwner();
+      allow create: if isOwner()
+        && hasOnlyStudentProfileFields()
+        && request.resource.data.uid == studentUid
+        && request.resource.data.email == request.auth.token.email
+        && request.resource.data.createdAt == request.time;
+      allow update: if isOwner()
+        && hasOnlyStudentProfileFields()
+        && request.resource.data.uid == resource.data.uid
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.createdAt == resource.data.createdAt;
+      allow delete: if false;
+
+      match /offlineState/{materialId} {
+        function hasOnlyOfflineStateFields() {
+          return request.resource.data.keys().hasOnly([
+            'isFavorite', 'lastPage', 'readingProgress', 'updatedAt'
+          ]);
+        }
+        allow read: if isOwner();
+        allow create, update: if isOwner()
+          && hasOnlyOfflineStateFields()
+          && request.resource.data.isFavorite is bool
+          && request.resource.data.lastPage is int
+          && request.resource.data.readingProgress is number
+          && request.resource.data.updatedAt == request.time;
+        allow delete: if isOwner();
+      }
+    }
+
+    match /materials/{materialId} {
+      allow get, list: if request.auth != null && resource.data.isPublished == true;
+      allow create, update, delete: if false;
+    }
+  }
+}

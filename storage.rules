@@ -1,0 +1,15 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function materialDoc(materialId) {
+      return firestore.get(/databases/(default)/documents/materials/$(materialId));
+    }
+
+    match /materials/{materialId}/{fileName} {
+      allow read: if request.auth != null
+        && materialDoc(materialId).data.isPublished == true
+        && materialDoc(materialId).data.storagePath == 'materials/' + materialId + '/' + fileName;
+      allow write: if false;
+    }
+  }
+}

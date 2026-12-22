@@ -1,0 +1,292 @@
+package com.example.data.db
+
+import android.content.Context
+import androidx.room.Database
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
+
+@Database(
+    entities = [
+        WorkspaceEntity::class,
+        DocumentEntity::class,
+        DocumentChunkEntity::class,
+        ChatMessageEntity::class,
+        QuizEntity::class,
+        CachedMaterialEntity::class,
+        MaterialDownloadEntity::class,
+        StudentMaterialStateEntity::class,
+        PendingMaterialSyncEntity::class,
+        DocumentEmbeddingEntity::class
+    ],
+    version = 5,
+    exportSchema = false
+)
+abstract class LearnovaDatabase : RoomDatabase() {
+    abstract fun workspaceDao(): WorkspaceDao
+    abstract fun documentDao(): DocumentDao
+    abstract fun documentChunkDao(): DocumentChunkDao
+    abstract fun chatMessageDao(): ChatMessageDao
+    abstract fun quizDao(): QuizDao
+    abstract fun cachedMaterialDao(): CachedMaterialDao
+    abstract fun materialDownloadDao(): MaterialDownloadDao
+    abstract fun studentMaterialStateDao(): StudentMaterialStateDao
+    abstract fun pendingMaterialSyncDao(): PendingMaterialSyncDao
+    abstract fun documentEmbeddingDao(): DocumentEmbeddingDao
+
+    companion object {
+        @Volatile
+        private var INSTANCE: LearnovaDatabase? = null
+
+        internal val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS cached_materials (
+                        materialId TEXT NOT NULL PRIMARY KEY,
+                        title TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        departmentId TEXT NOT NULL,
+                        departmentName TEXT NOT NULL,
+                        courseId TEXT NOT NULL,
+                        courseName TEXT NOT NULL,
+                        academicYear TEXT NOT NULL,
+                        semester TEXT NOT NULL,
+                        fileName TEXT NOT NULL,
+                        fileType TEXT NOT NULL,
+                        fileSize INTEGER NOT NULL,
+                        storagePath TEXT NOT NULL,
+                        uploadedBy TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        isPublished INTEGER NOT NULL,
+                        cachedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS material_downloads (
+                        ownerUid TEXT NOT NULL,
+                        materialId TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        localFilePath TEXT,
+                        bytesDownloaded INTEGER NOT NULL,
+                        totalBytes INTEGER NOT NULL,
+                        downloadedAt INTEGER,
+                        updatedAt INTEGER NOT NULL,
+                        errorMessage TEXT,
+                        PRIMARY KEY(ownerUid, materialId)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS student_material_state (
+                        ownerUid TEXT NOT NULL,
+                        materialId TEXT NOT NULL,
+                        isFavorite INTEGER NOT NULL,
+                        lastPage INTEGER NOT NULL,
+                        readingProgress REAL NOT NULL,
+                        localUpdatedAt INTEGER NOT NULL,
+                        serverUpdatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(ownerUid, materialId)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS pending_material_sync (
+                        ownerUid TEXT NOT NULL,
+                        materialId TEXT NOT NULL,
+                        isFavorite INTEGER NOT NULL,
+                        lastPage INTEGER NOT NULL,
+                        readingProgress REAL NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        retryCount INTEGER NOT NULL,
+                        PRIMARY KEY(ownerUid, materialId)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        internal val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS document_embeddings (
+                        chunkId TEXT NOT NULL,
+                        documentId TEXT NOT NULL,
+                        workspaceId TEXT NOT NULL,
+                        modelIdentifier TEXT NOT NULL,
+                        dimensions INTEGER NOT NULL,
+                        embeddingVector BLOB NOT NULL,
+                        PRIMARY KEY(chunkId, modelIdentifier)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        internal val MIGRATION_1_3 = object : Migration(1, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS cached_materials (
+                        materialId TEXT NOT NULL PRIMARY KEY,
+                        title TEXT NOT NULL,
+                        description TEXT NOT NULL,
+                        departmentId TEXT NOT NULL,
+                        departmentName TEXT NOT NULL,
+                        courseId TEXT NOT NULL,
+                        courseName TEXT NOT NULL,
+                        academicYear TEXT NOT NULL,
+                        semester TEXT NOT NULL,
+                        fileName TEXT NOT NULL,
+                        fileType TEXT NOT NULL,
+                        fileSize INTEGER NOT NULL,
+                        storagePath TEXT NOT NULL,
+                        uploadedBy TEXT NOT NULL,
+                        createdAt INTEGER NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        isPublished INTEGER NOT NULL,
+                        cachedAt INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS material_downloads (
+                        ownerUid TEXT NOT NULL,
+                        materialId TEXT NOT NULL,
+                        status TEXT NOT NULL,
+                        localFilePath TEXT,
+                        bytesDownloaded INTEGER NOT NULL,
+                        totalBytes INTEGER NOT NULL,
+                        downloadedAt INTEGER,
+                        updatedAt INTEGER NOT NULL,
+                        errorMessage TEXT,
+                        PRIMARY KEY(ownerUid, materialId)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS student_material_state (
+                        ownerUid TEXT NOT NULL,
+                        materialId TEXT NOT NULL,
+                        isFavorite INTEGER NOT NULL,
+                        lastPage INTEGER NOT NULL,
+                        readingProgress REAL NOT NULL,
+                        localUpdatedAt INTEGER NOT NULL,
+                        serverUpdatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(ownerUid, materialId)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS pending_material_sync (
+                        ownerUid TEXT NOT NULL,
+                        materialId TEXT NOT NULL,
+                        isFavorite INTEGER NOT NULL,
+                        lastPage INTEGER NOT NULL,
+                        readingProgress REAL NOT NULL,
+                        updatedAt INTEGER NOT NULL,
+                        retryCount INTEGER NOT NULL,
+                        PRIMARY KEY(ownerUid, materialId)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS document_embeddings (
+                        chunkId TEXT NOT NULL,
+                        documentId TEXT NOT NULL,
+                        workspaceId TEXT NOT NULL,
+                        modelIdentifier TEXT NOT NULL,
+                        dimensions INTEGER NOT NULL,
+                        embeddingVector BLOB NOT NULL,
+                        PRIMARY KEY(chunkId, modelIdentifier)
+                    )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        internal val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                if (!columnExists(db, "documents", "localFilePath")) {
+                    db.execSQL("ALTER TABLE documents ADD COLUMN localFilePath TEXT NOT NULL DEFAULT ''")
+                }
+                if (!columnExists(db, "documents", "fileSizeBytes")) {
+                    db.execSQL("ALTER TABLE documents ADD COLUMN fileSizeBytes INTEGER NOT NULL DEFAULT 0")
+                }
+            }
+        }
+
+        internal val MIGRATION_1_4 = object : Migration(1, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_1_3.migrate(db)
+                MIGRATION_3_4.migrate(db)
+            }
+        }
+
+        internal val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                if (!columnExists(db, "documents", "chapterNumber")) {
+                    db.execSQL("ALTER TABLE documents ADD COLUMN chapterNumber INTEGER NOT NULL DEFAULT 1")
+                }
+                if (!columnExists(db, "workspaces", "academicYear")) {
+                    db.execSQL("ALTER TABLE workspaces ADD COLUMN academicYear TEXT NOT NULL DEFAULT '2026'")
+                }
+                if (!columnExists(db, "workspaces", "semester")) {
+                    db.execSQL("ALTER TABLE workspaces ADD COLUMN semester TEXT NOT NULL DEFAULT 'Semester II'")
+                }
+            }
+        }
+
+        internal val MIGRATION_1_5 = object : Migration(1, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_1_4.migrate(db)
+                MIGRATION_4_5.migrate(db)
+            }
+        }
+
+        private fun columnExists(db: SupportSQLiteDatabase, table: String, column: String): Boolean {
+            var cursor: android.database.Cursor? = null
+            return try {
+                cursor = db.query("PRAGMA table_info($table)")
+                var found = false
+                val nameIndex = cursor.getColumnIndex("name")
+                while (cursor.moveToNext()) {
+                    if (nameIndex != -1 && cursor.getString(nameIndex) == column) {
+                        found = true
+                        break
+                    }
+                }
+                found
+            } catch (_: Exception) {
+                false
+            } finally {
+                cursor?.close()
+            }
+        }
+
+        fun getDatabase(context: Context): LearnovaDatabase {
+            return INSTANCE ?: synchronized(this) {
+                val instance = Room.databaseBuilder(
+                    context.applicationContext,
+                    LearnovaDatabase::class.java,
+                    "learnova_academic_vault.db"
+                )
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_1_3, MIGRATION_1_4, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_1_5)
+                    .build()
+                INSTANCE = instance
+                instance
+            }
+        }
+    }
+}

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path name="offline_materials" path="offline_materials/" />
+    <files-path name="imported_docs" path="imported_docs/" />
+    <files-path name="files" path="." />
+</paths>
