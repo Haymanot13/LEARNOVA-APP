@@ -26,8 +26,12 @@ import kotlinx.coroutines.tasks.await
 import java.util.Locale
 
 class AuthRepository(@Suppress("UNUSED_PARAMETER") context: Context) {
-    private val auth = FirebaseAuth.getInstance()
-    private val firestore = FirebaseFirestore.getInstance()
+    private val auth: FirebaseAuth?
+        get() = runCatching { FirebaseAuth.getInstance() }.getOrNull()
+
+    private val firestore: FirebaseFirestore?
+        get() = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private var profileLoadJob: Job? = null
@@ -35,31 +39,31 @@ class AuthRepository(@Suppress("UNUSED_PARAMETER") context: Context) {
     @Volatile
     private var isAuthTransitionInProgress = false
 
-    val hasAuthenticatedUser: Boolean get() = auth.currentUser != null
+    val hasAuthenticatedUser: Boolean get() = auth?.currentUser != null
 
-    private val _isAuthenticated = MutableStateFlow(auth.currentUser != null)
+    private val _isAuthenticated = MutableStateFlow(auth?.currentUser != null)
     val isAuthenticated: StateFlow<Boolean> = _isAuthenticated.asStateFlow()
 
     private val _currentUser = MutableStateFlow<User?>(null)
     val currentUser: StateFlow<User?> = _currentUser.asStateFlow()
 
     init {
-        auth.addAuthStateListener { firebaseAuth ->
-            // Defer auth-state propagation while register()/login() atomically complete
-            // profile creation or verification so the UI does not bounce prematurely.
-            if (isAuthTransitionInProgress) return@addAuthStateListener
+        runCatching {
+            auth?.addAuthStateListener { firebaseAuth ->
+                if (isAuthTransitionInProgress) return@addAuthStateListener
 
-            val firebaseUser = firebaseAuth.currentUser
-            if (firebaseUser == null) {
-                profileLoadJob?.cancel()
-                _isAuthenticated.value = false
-                _currentUser.value = null
-            } else {
-                _isAuthenticated.value = true
-                if (_currentUser.value?.id != firebaseUser.uid) {
+                val firebaseUser = firebaseAuth.currentUser
+                if (firebaseUser == null) {
+                    profileLoadJob?.cancel()
+                    _isAuthenticated.value = false
                     _currentUser.value = null
+                } else {
+                    _isAuthenticated.value = true
+                    if (_currentUser.value?.id != firebaseUser.uid) {
+                        _currentUser.value = null
+                    }
+                    loadProfileAsync(firebaseUser.uid)
                 }
-                loadProfileAsync(firebaseUser.uid)
             }
         }
     }
@@ -72,10 +76,10 @@ class AuthRepository(@Suppress("UNUSED_PARAMETER") context: Context) {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                // Keep any already-loaded profile for the same UID when offline or temporarily failing.
                 if (_currentUser.value?.id == uid) _currentUser.value else null
             }
-            if (auth.currentUser?.uid == uid) {
+            val currentAuth = auth
+            if (currentAuth?.currentUser?.uid == uid) {
                 _currentUser.value = profile
             }
         }
@@ -88,6 +92,9 @@ class AuthRepository(@Suppress("UNUSED_PARAMETER") context: Context) {
         email: String,
         password: String
     ): AuthResult<User> {
+        val currentAuth = auth ?: return AuthResult.Error("Firebase Authentication is not configured (missing google-services.json).")
+        val currentFirestore = firestore ?: return AuthResult.Error("Firebase Firestore is not configured (missing google-services.json).")
+
         val name = fullName.trim()
         val normalizedUsername = username.trim()
         val id = studentId.trim()
@@ -101,10 +108,9 @@ class AuthRepository(@Suppress("UNUSED_PARAMETER") context: Context) {
         profileLoadJob?.cancel()
         isAuthTransitionInProgress = true
         return try {
-            val result = auth.createUserWithEmailAndPassword(address, password).await()
+            val result = currentAuth.createUserWithEmailAndPassword(address, password).await()
             val firebaseUser = result.user ?: return AuthResult.Error("Account could not be created.")
             val uid = firebaseUser.uid
-            // Use Firebase's canonical email so Firestore rule (email == request.auth.token.email) always matches.
             val canonicalEmail = firebaseUser.email?.trim()?.takeIf { it.isNotBlank() } ?: address
             val profile = hashMapOf(
                 "uid" to uid,
@@ -115,13 +121,12 @@ class AuthRepository(@Suppress("UNUSED_PARAMETER") context: Context) {
                 "createdAt" to FieldValue.serverTimestamp()
             )
             try {
-                firestore.collection("students").document(uid).set(profile).await()
+                currentFirestore.collection("students").document(uid).set(profile).await()
             } catch (e: CancellationException) {
-                runCatching { firebaseUser.delete().await() }.onFailure { auth.signOut() }
+                runCatching { firebaseUser.delete().await() }.onFailure { currentAuth.signOut() }
                 throw e
             } catch (e: Exception) {
-                // Clean up the newly created Auth account so no orphan account without a profile remains.
-                runCatching { firebaseUser.delete().await() }.onFailure { auth.signOut() }
+                runCatching { firebaseUser.delete().await() }.onFailure { currentAuth.signOut() }
                 _isAuthenticated.value = false
                 _currentUser.value = null
                 return e.toAuthError(isRegistration = true)
@@ -139,6 +144,7 @@ class AuthRepository(@Suppress("UNUSED_PARAMETER") context: Context) {
     }
 
     suspend fun login(email: String, password: String): AuthResult<User> {
+        val currentAuth = auth ?: return AuthResult.Error("Firebase Authentication is not configured (missing google-services.json).")
         val address = normalizeEmail(email)
         if (address.isBlank()) return AuthResult.Error("Email address is required.")
         if (!isValidEmail(address)) return AuthResult.Error("Please enter a valid email address.")
@@ -147,20 +153,20 @@ class AuthRepository(@Suppress("UNUSED_PARAMETER") context: Context) {
         profileLoadJob?.cancel()
         isAuthTransitionInProgress = true
         return try {
-            val result = auth.signInWithEmailAndPassword(address, password).await()
+            val result = currentAuth.signInWithEmailAndPassword(address, password).await()
             val uid = result.user?.uid ?: return AuthResult.Error("Sign in failed. Please try again.")
             val profile = try {
                 fetchProfile(uid)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                auth.signOut()
+                currentAuth.signOut()
                 _isAuthenticated.value = false
                 _currentUser.value = null
                 return e.toAuthError(isRegistration = false)
             }
             if (profile == null) {
-                auth.signOut()
+                currentAuth.signOut()
                 _isAuthenticated.value = false
                 _currentUser.value = null
                 return AuthResult.Error("Student profile was not found. Please register again or contact support.")
@@ -176,10 +182,11 @@ class AuthRepository(@Suppress("UNUSED_PARAMETER") context: Context) {
     }
 
     suspend fun loadCurrentProfile(): User? {
-        val uid = auth.currentUser?.uid ?: return null
+        val currentAuth = auth ?: return null
+        val uid = currentAuth.currentUser?.uid ?: return null
         return try {
             fetchProfile(uid)?.also { profile ->
-                if (auth.currentUser?.uid == uid) {
+                if (currentAuth.currentUser?.uid == uid) {
                     _currentUser.value = profile
                     _isAuthenticated.value = true
                 }
@@ -194,16 +201,17 @@ class AuthRepository(@Suppress("UNUSED_PARAMETER") context: Context) {
     fun logout() {
         profileLoadJob?.cancel()
         isAuthTransitionInProgress = false
-        auth.signOut()
+        auth?.signOut()
         _isAuthenticated.value = false
         _currentUser.value = null
     }
 
     suspend fun sendPasswordResetEmail(email: String): AuthResult<String> {
+        val currentAuth = auth ?: return AuthResult.Error("Firebase Authentication is not configured (missing google-services.json).")
         val address = normalizeEmail(email)
         if (!isValidEmail(address)) return AuthResult.Error("Valid email address is required.")
         return try {
-            auth.sendPasswordResetEmail(address).await()
+            currentAuth.sendPasswordResetEmail(address).await()
             AuthResult.Success("Password reset email sent. Check your inbox.")
         } catch (e: Exception) {
             e.toAuthError(isRegistration = false)
@@ -211,7 +219,8 @@ class AuthRepository(@Suppress("UNUSED_PARAMETER") context: Context) {
     }
 
     private suspend fun fetchProfile(uid: String): User? {
-        val snapshot = firestore.collection("students").document(uid).get().await()
+        val currentFirestore = firestore ?: return null
+        val snapshot = currentFirestore.collection("students").document(uid).get().await()
         if (!snapshot.exists()) return null
         val created = snapshot.getTimestamp("createdAt")?.toDate()?.time ?: 0L
         return User(
@@ -238,7 +247,6 @@ class AuthRepository(@Suppress("UNUSED_PARAMETER") context: Context) {
         internal fun normalizeEmail(email: String): String = email.trim().lowercase(Locale.ROOT)
 
         internal fun mapAuthExceptionMessage(exception: Exception, isRegistration: Boolean): String = when (exception) {
-            // Check WeakPassword BEFORE InvalidCredentials (WeakPassword is a subclass).
             is FirebaseAuthWeakPasswordException ->
                 "Password is too weak. Use at least 6 characters."
             is FirebaseAuthUserCollisionException ->
