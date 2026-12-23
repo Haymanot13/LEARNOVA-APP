@@ -48,7 +48,8 @@ data class Document(
     val excerpt: String = "",
     val localFilePath: String = "",
     val fileSizeBytes: Long = 0L,
-    val chapterNumber: Int = 1
+    val chapterNumber: Int = 1,
+    val fileCategory: String = "Unsorted"
 )
 
 data class DocumentChunk(

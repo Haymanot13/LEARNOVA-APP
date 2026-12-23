@@ -21,7 +21,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         DocumentEmbeddingEntity::class,
         TopicAttemptEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = false
 )
 abstract class LearnovaDatabase : RoomDatabase() {
@@ -306,6 +306,61 @@ abstract class LearnovaDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                if (!columnExists(db, "workspaces", "academicYear")) {
+                    db.execSQL("ALTER TABLE workspaces ADD COLUMN academicYear TEXT NOT NULL DEFAULT 'Unsorted'")
+                }
+                if (!columnExists(db, "workspaces", "semester")) {
+                    db.execSQL("ALTER TABLE workspaces ADD COLUMN semester TEXT NOT NULL DEFAULT 'Unsorted'")
+                }
+                if (!columnExists(db, "documents", "fileCategory")) {
+                    db.execSQL("ALTER TABLE documents ADD COLUMN fileCategory TEXT NOT NULL DEFAULT 'Unsorted'")
+                }
+            }
+        }
+
+        internal val MIGRATION_1_7 = object : Migration(1, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_1_6.migrate(db)
+                MIGRATION_6_7.migrate(db)
+            }
+        }
+
+        internal val MIGRATION_2_7 = object : Migration(2, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_2_6.migrate(db)
+                MIGRATION_6_7.migrate(db)
+            }
+        }
+
+        internal val MIGRATION_3_7 = object : Migration(3, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_3_6.migrate(db)
+                MIGRATION_6_7.migrate(db)
+            }
+        }
+
+        internal val MIGRATION_4_7 = object : Migration(4, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_4_6.migrate(db)
+                MIGRATION_6_7.migrate(db)
+            }
+        }
+
+        internal val MIGRATION_5_7 = object : Migration(5, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_5_6.migrate(db)
+                MIGRATION_6_7.migrate(db)
+            }
+        }
+
+        internal val MIGRATION_6_7_to_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_6_7.migrate(db)
+            }
+        }
+
         private fun columnExists(db: SupportSQLiteDatabase, table: String, column: String): Boolean {
             var cursor: android.database.Cursor? = null
             return try {
@@ -336,7 +391,9 @@ abstract class LearnovaDatabase : RoomDatabase() {
                     .addMigrations(
                         MIGRATION_1_2, MIGRATION_2_3, MIGRATION_1_3, MIGRATION_1_4,
                         MIGRATION_3_4, MIGRATION_4_5, MIGRATION_1_5, MIGRATION_5_6,
-                        MIGRATION_1_6, MIGRATION_2_6, MIGRATION_3_6, MIGRATION_4_6
+                        MIGRATION_1_6, MIGRATION_2_6, MIGRATION_3_6, MIGRATION_4_6,
+                        MIGRATION_6_7, MIGRATION_1_7, MIGRATION_2_7, MIGRATION_3_7,
+                        MIGRATION_4_7, MIGRATION_5_7, MIGRATION_6_7_to_7
                     )
                     .build()
                 INSTANCE = instance
