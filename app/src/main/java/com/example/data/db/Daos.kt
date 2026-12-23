@@ -173,3 +173,19 @@ interface DocumentEmbeddingDao {
     @Query("DELETE FROM document_embeddings WHERE documentId = :documentId")
     suspend fun deleteEmbeddingsForDocument(documentId: String)
 }
+
+@Dao
+interface TopicAttemptDao {
+    @Query("SELECT * FROM topic_attempts WHERE ownerUid = :ownerUid AND workspaceId = :workspaceId")
+    suspend fun getAttemptsForWorkspace(ownerUid: String, workspaceId: String): List<TopicAttemptEntity>
+
+    @Query("SELECT * FROM topic_attempts WHERE ownerUid = :ownerUid AND workspaceId = :workspaceId AND documentId = :documentId AND topicName = :topicName ORDER BY timestamp ASC")
+    suspend fun getAttemptsForTopic(ownerUid: String, workspaceId: String, documentId: String, topicName: String): List<TopicAttemptEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAttempt(attempt: TopicAttemptEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAttempts(attempts: List<TopicAttemptEntity>)
+}
+

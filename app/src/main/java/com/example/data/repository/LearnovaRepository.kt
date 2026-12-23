@@ -19,6 +19,11 @@ import com.example.model.Workspace
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.GenerativeBackend
+import com.google.firebase.auth.FirebaseAuth
+import com.example.core.TopicWeaknessEngine
+import com.example.core.TopicWeaknessItem
+import com.example.data.db.TopicAttemptEntity
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -798,13 +803,39 @@ Explanation & Takeaways:
 
     fun submitQuizAnswers(quizId: String, selectedAnswers: Map<Int, Int>) {
         val currentQuiz = _activeQuiz.value ?: return
+        val wsId = _currentWorkspaceId.value
+        val userId = FirebaseAuth.getInstance().currentUser?.uid ?: "local_student"
         var correctCount = 0
+        val attemptEntities = mutableListOf<TopicAttemptEntity>()
+        val currentTime = System.currentTimeMillis()
+
         for ((idx, selected) in selectedAnswers) {
             val q = currentQuiz.questions.getOrNull(idx)
-            if (q != null && q.correctIndex == selected) {
-                correctCount++
+            if (q != null) {
+                val isCorrect = q.correctIndex == selected
+                if (isCorrect) correctCount++
+                val docId = q.documentId.ifBlank { "legacy_doc" }
+                val topicName = TopicWeaknessEngine.normalizeTopic(q.topicName.ifBlank { "General" })
+                attemptEntities.add(
+                    TopicAttemptEntity(
+                        id = "att_${UUID.randomUUID()}",
+                        ownerUid = userId,
+                        workspaceId = wsId,
+                        documentId = docId,
+                        topicName = topicName,
+                        isCorrect = isCorrect,
+                        timestamp = currentTime + idx
+                    )
+                )
             }
         }
+
+        scope.launch {
+            if (attemptEntities.isNotEmpty() && wsId.isNotBlank()) {
+                db.topicAttemptDao().insertAttempts(attemptEntities)
+            }
+        }
+
         val score = if (currentQuiz.questions.isNotEmpty()) (correctCount * 100) / currentQuiz.questions.size else 80
         val attempt = QuizAttempt(
             quizId = quizId,
@@ -817,6 +848,57 @@ Explanation & Takeaways:
         )
         _lastQuizAttempt.value = attempt
         _activeQuiz.value = currentQuiz.copy(lastScorePercent = score)
+    }
+
+    suspend fun getWeakTopicsForCurrentWorkspace(): List<TopicWeaknessItem> {
+        val wsId = _currentWorkspaceId.value
+        if (wsId.isBlank()) return emptyList()
+        val userId = FirebaseAuth.getInstance().currentUser?.uid ?: "local_student"
+
+        val docs = db.documentDao().getDocumentsByWorkspace(wsId).first()
+        val chunks = db.documentChunkDao().getChunksByWorkspace(wsId)
+        val docTitleMap = docs.associate { it.id to it.title }
+
+        val topicKeys = mutableSetOf<Pair<String, String>>()
+        for (chunk in chunks) {
+            val docId = chunk.documentId.ifBlank { "legacy_doc" }
+            val topic = TopicWeaknessEngine.normalizeTopic(chunk.heading)
+            topicKeys.add(docId to topic)
+        }
+
+        val items = mutableListOf<TopicWeaknessItem>()
+        for ((docId, topicName) in topicKeys) {
+            val attempts = db.topicAttemptDao().getAttemptsForTopic(userId, wsId, docId, topicName)
+            val isCorrectList = attempts.map { it.isCorrect }
+            val weakness = TopicWeaknessEngine.calculateWeakness(isCorrectList)
+            val docTitle = docTitleMap[docId] ?: "Study Material"
+            items.add(
+                TopicWeaknessItem(
+                    documentId = docId,
+                    documentTitle = docTitle,
+                    topicName = topicName,
+                    weakness = weakness,
+                    attemptCount = attempts.size,
+                    lastAttemptTimestamp = attempts.lastOrNull()?.timestamp ?: 0L
+                )
+            )
+        }
+
+        return items.sortedByDescending { it.weakness }
+    }
+
+    suspend fun getPlannerTopicsForCurrentWorkspace(defaultMinutesPerTopic: Int = 30): List<com.example.planner.PlannerTopic> {
+        val weakItems = getWeakTopicsForCurrentWorkspace()
+        if (weakItems.isEmpty()) {
+            return listOf(com.example.planner.PlannerTopic(name = "General Study", weakness = 1.0, minutesLeft = 60))
+        }
+        return weakItems.map { item ->
+            com.example.planner.PlannerTopic(
+                name = "${item.documentTitle}: ${item.topicName}",
+                weakness = item.weakness,
+                minutesLeft = if (item.attemptCount == 0) defaultMinutesPerTopic else (item.weakness * defaultMinutesPerTopic).toInt().coerceAtLeast(15)
+            )
+        }
     }
 
     private suspend fun seedInitialDataIfEmpty() {

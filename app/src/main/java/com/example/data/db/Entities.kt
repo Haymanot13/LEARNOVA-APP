@@ -138,3 +138,15 @@ data class DocumentEmbeddingEntity(
     val dimensions: Int,
     val embeddingVector: ByteArray
 )
+
+@Entity(tableName = "topic_attempts", primaryKeys = ["id"])
+data class TopicAttemptEntity(
+    val id: String,
+    val ownerUid: String,
+    val workspaceId: String,
+    val documentId: String,
+    val topicName: String,
+    val isCorrect: Boolean,
+    val timestamp: Long
+)
+
