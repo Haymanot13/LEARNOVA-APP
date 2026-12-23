@@ -200,7 +200,7 @@ fun SettingsScreen(
                         Text(text = "Provider Preset", fontSize = 11.sp, color = TextSecondary)
                         Spacer(modifier = Modifier.height(4.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("Gemini 2.5 Flash", "OpenRouter", "OpenAI", "xAI Grok").forEach { name ->
+                            listOf("Gemini 2.0 Flash", "Gemini 2.5 Flash", "Gemini 3.8 Flash", "OpenRouter", "OpenAI", "xAI Grok").forEach { name ->
                                 val isSelected = name == providerName
                                 Box(
                                     modifier = Modifier

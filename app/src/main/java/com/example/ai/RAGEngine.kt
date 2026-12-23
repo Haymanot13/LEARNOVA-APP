@@ -134,7 +134,21 @@ object RAGEngine {
             return Pair("", emptyList())
         }
 
-        val relevantRanked = ranked.filter { it.score > 0.05 }.take(topK)
+        val isExplicitCourseQuery = query.contains("slide", ignoreCase = true) ||
+                query.contains("chapter", ignoreCase = true) ||
+                query.contains("material", ignoreCase = true) ||
+                query.contains("note", ignoreCase = true) ||
+                query.contains("second", ignoreCase = true) ||
+                query.contains("first", ignoreCase = true) ||
+                query.contains("third", ignoreCase = true) ||
+                query.contains("page", ignoreCase = true)
+
+        val relevantRanked = if (isExplicitCourseQuery && ranked.isNotEmpty()) {
+            ranked.filter { it.score > 0.01 }.take(topK).ifEmpty { ranked.take(1) }
+        } else {
+            ranked.filter { it.score > 0.05 }.take(topK)
+        }
+
         if (relevantRanked.isEmpty()) {
             return Pair("", emptyList())
         }

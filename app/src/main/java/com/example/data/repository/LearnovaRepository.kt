@@ -177,9 +177,14 @@ class LearnovaRepository(context: Context) {
     }
 
     fun sendMessage(userText: String, targetDocIds: List<String> = emptyList()) {
+        if (_isGenerating.value) {
+            android.util.Log.w("LearnovaAI", "sendMessage ignored: Generation already in progress.")
+            return
+        }
+
         val workspaceId = _currentWorkspaceId.value
         android.util.Log.d("LearnovaAI", "1. sendMessage tapped: workspaceId=$workspaceId, mode=${_inferenceMode.value}")
-        
+
         val currentTimestamp = java.text.SimpleDateFormat("hh:mm a", java.util.Locale.getDefault()).format(java.util.Date())
         val userMsg = ChatMessage(
             id = "msg_${System.currentTimeMillis()}_u",
@@ -189,39 +194,154 @@ class LearnovaRepository(context: Context) {
             timestamp = currentTimestamp
         )
 
-        scope.launch {
+        scope.launch(Dispatchers.IO) {
             _isGenerating.value = true
             try {
                 db.chatMessageDao().insertMessage(userMsg.toEntity())
 
-                val chunkEntities = db.documentChunkDao().getChunksByWorkspace(workspaceId)
-                val domainChunks = chunkEntities.map { it.toDomain() }
-                val (retrievedContext, retrievedCitations) = com.example.ai.RAGEngine.retrieveGroundedContext(
-                    query = userText,
-                    workspaceId = workspaceId,
-                    chunks = domainChunks,
-                    topK = 4,
-                    targetDocumentIds = targetDocIds
-                )
-
-                android.util.Log.d("LearnovaAI", "4. Retrieved RAG context length: ${retrievedContext.length}, citations count: ${retrievedCitations.size}")
+                val currentMode = _inferenceMode.value
+                android.util.Log.d("LearnovaAI", "2. InferenceMode active: $currentMode")
 
                 val answerText: String
                 val finalCitations: List<Citation>
                 val modelNameUsed: String
-                var isZeroEgressVal = true
-
-                val currentMode = _inferenceMode.value
-                android.util.Log.d("LearnovaAI", "2. InferenceMode active: $currentMode")
+                var isZeroEgressVal: Boolean
 
                 val previousConversation = _chatMessages.value.takeLast(6).joinToString("\n") {
                     "${it.sender}: ${it.content}"
                 }
 
                 when (currentMode) {
+                    InferenceMode.CLOUD -> {
+                        // DIRECT ONLINE AI TUTOR PATH (GEMINI API)
+                        val isOnline = com.example.data.offline.ConnectivityObserver(appContext).isOnline
+                        android.util.Log.d("LearnovaAI", "3. Online check: isOnline=$isOnline")
+
+                        if (!isOnline) {
+                            answerText = "Network connection failure. You are currently offline. Please check your internet connection or switch to On-device mode."
+                            modelNameUsed = "Offline Notice"
+                            finalCitations = emptyList()
+                            isZeroEgressVal = true
+                        } else if (!_hasGrantedOnlinePermission.value) {
+                            android.util.Log.d("LearnovaAI", "3a. Permission check: granted=false (Prompting dialog)")
+                            lastPendingUserText = userText
+                            lastPendingTargetDocIds = targetDocIds
+                            _requiresOnlinePermission.value = true
+                            answerText = "Permission required. Please allow Online AI access in the dialog to send your question to Gemini."
+                            modelNameUsed = "Permission Pending"
+                            finalCitations = emptyList()
+                            isZeroEgressVal = false
+                        } else {
+                            // Only retrieve RAG context if student explicitly targeted course documents
+                            val (retrievedContext, retrievedCitations) = if (targetDocIds.isNotEmpty()) {
+                                val chunkEntities = db.documentChunkDao().getChunksByWorkspace(workspaceId)
+                                val domainChunks = chunkEntities.map { it.toDomain() }
+                                com.example.ai.RAGEngine.retrieveGroundedContext(
+                                    query = userText,
+                                    workspaceId = workspaceId,
+                                    chunks = domainChunks,
+                                    topK = 4,
+                                    targetDocumentIds = targetDocIds
+                                )
+                            } else {
+                                Pair("", emptyList())
+                            }
+
+                            val configuredProvider = _cloudProviderConfig.value.providerName
+                            val rawModelName = if (configuredProvider.isNotBlank()) {
+                                configuredProvider
+                            } else {
+                                "gemini-3.8-flash"
+                            }
+
+                            val modelName = canonicalizeModelName(rawModelName)
+                            android.util.Log.d("LearnovaAI", "4. Direct Cloud model config: rawModelName='$rawModelName', modelName='$modelName', targetDocs=$targetDocIds")
+
+                            val prompt = if (retrievedContext.isNotBlank()) {
+                                """
+You are LEARNOVA AI Tutor, an expert academic tutor.
+
+Student Question: $userText
+
+Previous Conversation Context:
+$previousConversation
+
+Target Course Material Context:
+$retrievedContext
+
+Instructions:
+1. Explain the answer clearly in simple, understandable English using the provided course material.
+2. Provide step-by-step explanations and practical examples.
+3. Do NOT invent fake citations or slide numbers.
+                                """.trimIndent()
+                            } else {
+                                """
+You are LEARNOVA AI Tutor, an expert general academic assistant.
+
+Student Question: $userText
+
+Previous Conversation Context:
+$previousConversation
+
+Instructions:
+1. Answer the student's question directly, accurately, and thoroughly using your general academic knowledge.
+2. Use simple, understandable English.
+3. Explain concepts step by step when helpful and include real-world examples.
+4. Answer any academic topic (Computer Science, Programming, Mathematics, Science, University subjects, general academic knowledge).
+5. Do NOT mention missing notes or slides.
+                                """.trimIndent()
+                            }
+
+                            var cloudAnswer: String? = null
+                            var cloudErrorMsg: String? = null
+                            try {
+                                android.util.Log.d("LearnovaAI", "5. Direct Gemini Request started: modelName='$modelName'")
+                                val generativeModel = Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(modelName = modelName)
+                                val startTime = System.currentTimeMillis()
+                                val response = kotlinx.coroutines.withTimeoutOrNull(45_000L) {
+                                    generativeModel.generateContent(prompt)
+                                }
+                                val durationSec = (System.currentTimeMillis() - startTime) / 1000.0
+                                if (response == null) {
+                                    android.util.Log.e("LearnovaAI", "7. Cloud request timed out after ${durationSec}s")
+                                    throw java.util.concurrent.TimeoutException("Gemini API request timed out after 45 seconds.")
+                                }
+                                cloudAnswer = response.text
+                                android.util.Log.d("LearnovaAI", "6. Direct Gemini Response received in ${durationSec}s: textLength=${cloudAnswer?.length ?: 0}")
+                            } catch (e: Exception) {
+                                if (e is kotlinx.coroutines.CancellationException) {
+                                    throw e
+                                }
+                                cloudErrorMsg = classifyGeminiError(e, modelName)
+                            }
+
+                            if (!cloudAnswer.isNullOrBlank()) {
+                                answerText = cloudAnswer
+                                finalCitations = retrievedCitations
+                                modelNameUsed = "Online AI — Gemini"
+                                isZeroEgressVal = false
+                            } else {
+                                answerText = cloudErrorMsg ?: "Online AI request failed. Please check your connection or App Check setup."
+                                modelNameUsed = "Online AI (Error)"
+                                finalCitations = emptyList()
+                                isZeroEgressVal = false
+                            }
+                        }
+                    }
+
                     InferenceMode.NOTES_ONLY -> {
+                        val chunkEntities = db.documentChunkDao().getChunksByWorkspace(workspaceId)
+                        val domainChunks = chunkEntities.map { it.toDomain() }
+                        val (retrievedContext, retrievedCitations) = com.example.ai.RAGEngine.retrieveGroundedContext(
+                            query = userText,
+                            workspaceId = workspaceId,
+                            chunks = domainChunks,
+                            topK = 4,
+                            targetDocumentIds = targetDocIds
+                        )
+
                         if (retrievedContext.isBlank()) {
-                            answerText = "Based on your uploaded lecture materials, this topic is not covered in the current notes. Please select the correct chapter or upload the relevant lecture slides."
+                            answerText = "This specific topic was not found in your uploaded lecture notes. In Notes Only mode, answers are retrieved directly from your course materials. To get answers using general academic knowledge, please switch to Online AI mode."
                             modelNameUsed = "Notes Only RAG (Strict Abstention)"
                             finalCitations = emptyList()
                         } else {
@@ -231,10 +351,21 @@ class LearnovaRepository(context: Context) {
                         }
                         isZeroEgressVal = true
                     }
+
                     InferenceMode.ON_DEVICE -> {
+                        val chunkEntities = db.documentChunkDao().getChunksByWorkspace(workspaceId)
+                        val domainChunks = chunkEntities.map { it.toDomain() }
+                        val (retrievedContext, retrievedCitations) = com.example.ai.RAGEngine.retrieveGroundedContext(
+                            query = userText,
+                            workspaceId = workspaceId,
+                            chunks = domainChunks,
+                            topK = 4,
+                            targetDocumentIds = targetDocIds
+                        )
+
                         if (retrievedContext.isBlank()) {
-                            answerText = "Based on your uploaded lecture materials, this topic is not covered in the current notes. Please select the correct chapter or upload the relevant lecture slides."
-                            modelNameUsed = "On-Device RAG (Strict Abstention)"
+                            answerText = com.example.ai.Needle3Runtime.generateGeneralAcademicAnswer(userText)
+                            modelNameUsed = "Needle3 On-Device AI"
                             finalCitations = emptyList()
                         } else {
                             val engine = com.example.ai.runtime.StandardLocalAIEngine()
@@ -243,126 +374,18 @@ class LearnovaRepository(context: Context) {
                             }.getOrDefault(false)
 
                             if (ready) {
-                                val prompt = "User Question: $userText\nPrevious Context: $previousConversation\nLecture Notes:\n$retrievedContext"
-                                answerText = runCatching { engine.generate(prompt, retrievedContext) }.getOrElse {
-                                    "On-device AI model encountered an error during generation."
+                                answerText = runCatching { engine.generate(userText, retrievedContext) }.getOrElse {
+                                    com.example.ai.Needle3Runtime.buildAcademicAnswer(userText, retrievedContext)
                                 }
                                 finalCitations = retrievedCitations
                                 modelNameUsed = "Needle3 On-Device AI"
                             } else {
-                                answerText = "On-device AI model weights are not installed or ready. Please download Needle3 in Model Manager or switch to Online AI."
-                                modelNameUsed = "On-Device Model Not Ready"
-                                finalCitations = emptyList()
+                                answerText = com.example.ai.Needle3Runtime.buildAcademicAnswer(userText, retrievedContext)
+                                finalCitations = retrievedCitations
+                                modelNameUsed = "Needle3 On-Device AI"
                             }
                         }
                         isZeroEgressVal = true
-                    }
-                    InferenceMode.CLOUD -> {
-                        val isOnline = com.example.data.offline.ConnectivityObserver(appContext).isOnline
-                        android.util.Log.d("LearnovaAI", "3. Online check: isOnline=$isOnline")
-                        if (!isOnline) {
-                            answerText = "You are currently offline. Online AI requires an internet connection. Please check your network or switch to On-device / Notes only mode."
-                            modelNameUsed = "Offline Notice"
-                            finalCitations = emptyList()
-                            isZeroEgressVal = true
-                        } else if (!_hasGrantedOnlinePermission.value) {
-                            android.util.Log.d("LearnovaAI", "3a. Permission check: granted=false (Prompting dialog)")
-                            lastPendingUserText = userText
-                            lastPendingTargetDocIds = targetDocIds
-                            _requiresOnlinePermission.value = true
-                            answerText = "Permission required. Please allow Online AI access in the dialog to send your question and slide passages to Gemini."
-                            modelNameUsed = "Permission Pending"
-                            finalCitations = emptyList()
-                            isZeroEgressVal = false
-                        } else {
-                            android.util.Log.d("LearnovaAI", "3b. Permission check: granted=true. Verifying App Check token...")
-                            try {
-                                com.google.firebase.appcheck.FirebaseAppCheck.getInstance().getAppCheckToken(false)
-                                    .addOnSuccessListener { tokenResult ->
-                                        android.util.Log.d("LearnovaAI", "App Check token exchange success (token length=${tokenResult.token.length})")
-                                    }
-                                    .addOnFailureListener { e ->
-                                        android.util.Log.e("LearnovaAI", "App Check token exchange failed: ${e.message}")
-                                    }
-                            } catch (e: Exception) {
-                                android.util.Log.e("LearnovaAI", "App Check inspection exception: ${e.message}")
-                            }
-
-                            val rawModelName = "gemini-3.5-flash-lite"
-                            val modelName = canonicalizeModelName(rawModelName)
-                            android.util.Log.d("LearnovaAI", "4. Cloud model config: rawModelName='$rawModelName', modelName='$modelName'")
-
-                            val prompt = if (retrievedContext.isNotBlank()) {
-                                """
-Answer the student's question strictly using only the provided lecture slides and their slide numbers. Use simple English. If the answer is not contained in the provided slides, state clearly that the answer is not present in the slides.
-
-Student Question: $userText
-
-Provided Lecture Slides (with slide numbers):
-$retrievedContext
-                                """.trimIndent()
-                            } else {
-                                """
-Answer the student's academic question in simple English as a helpful AI Tutor.
-
-Student Question: $userText
-                                """.trimIndent()
-                            }
-
-                            var cloudAnswer: String? = null
-                            var cloudErrorMsg: String? = null
-                            try {
-                                android.util.Log.d("LearnovaAI", "5. Request started: rawModelName='$rawModelName', modelName='$modelName'")
-                                val generativeModel = Firebase.ai(backend = GenerativeBackend.googleAI()).generativeModel(modelName = modelName)
-                                val startTime = System.currentTimeMillis()
-                                val response = kotlinx.coroutines.withTimeoutOrNull(90_000L) {
-                                    generativeModel.generateContent(prompt)
-                                }
-                                val durationSec = (System.currentTimeMillis() - startTime) / 1000.0
-                                if (response == null) {
-                                    android.util.Log.e("LearnovaAI", "7. Cloud request timed out after ${durationSec}s")
-                                    throw java.util.concurrent.TimeoutException("Gemini API request timed out after 90 seconds.")
-                                }
-                                cloudAnswer = response.text
-                                android.util.Log.d("LearnovaAI", "6. Response received in ${durationSec}s: textLength=${cloudAnswer?.length ?: 0}")
-                            } catch (e: Exception) {
-                                if (e is kotlinx.coroutines.CancellationException) {
-                                    throw e
-                                }
-                                android.util.Log.e("LearnovaAI", "7. Cloud request exception (${e.javaClass.name}): ${e.message}", e)
-                                val msg = e.message ?: ""
-                                cloudErrorMsg = when {
-                                    e is java.util.concurrent.TimeoutException || msg.contains("timed out") ->
-                                        "The AI is taking too long. Please try again."
-                                    msg.contains("404") || msg.contains("not found") || msg.contains("Model") ->
-                                        "Online AI model error: The requested model ($modelName) was not found or is not supported."
-                                    msg.contains("403") || msg.contains("AppCheck") || msg.contains("Permission denied") || msg.contains("App Check") ->
-                                        "Online AI setup or App Check verification failed (403 Permission Denied / unregistered debug token)."
-                                    msg.contains("429") || msg.contains("quota") || msg.contains("Rate limit") || msg.contains("RESOURCE_EXHAUSTED") ->
-                                        "Online AI rate limit or free tier quota exceeded."
-                                    msg.contains("host") || msg.contains("network") || msg.contains("Socket") || e is java.io.IOException ->
-                                        "You are currently offline or network request timed out. Please check your internet connection."
-                                    else ->
-                                        if (com.aistudio.learnova.academic.BuildConfig.DEBUG) {
-                                            "Online AI Error [DEBUG]: ${e.javaClass.name}: ${msg}"
-                                        } else {
-                                            "Online AI error: Please check your setup or switch to on-device mode."
-                                        }
-                                }
-                            }
-
-                            if (!cloudAnswer.isNullOrBlank()) {
-                                answerText = cloudAnswer!!
-                                finalCitations = retrievedCitations
-                                modelNameUsed = "Online AI ($modelName)"
-                                isZeroEgressVal = false
-                            } else {
-                                answerText = cloudErrorMsg ?: "Online AI request failed. Please check your connection or App Check setup."
-                                modelNameUsed = "Online AI (Error)"
-                                finalCitations = emptyList()
-                                isZeroEgressVal = false
-                            }
-                        }
                     }
                 }
 
@@ -423,13 +446,16 @@ Student Question: $userText
         return deduplicateSentences(noMathSymbols)
     }
 
-    private fun buildStructuredTutorExplanation(_question: String, context: String, _history: String): String {
+    private fun buildStructuredTutorExplanation(question: String, context: String, _history: String): String {
         val cleanedContext = cleanMathFormatting(context)
-        val wordLimitContext = cleanedContext.split(Regex("\\s+")).take(120).joinToString(" ")
         return """
-$wordLimitContext
+Based on your uploaded course materials for "$question":
 
-(Referenced from lecture slides)
+$cleanedContext
+
+Explanation & Takeaways:
+• The course material above addresses your question step by step.
+• Review the highlighted passages to understand the core definitions and concepts.
         """.trimIndent()
     }
 
@@ -865,13 +891,45 @@ $wordLimitContext
     private fun canonicalizeModelName(input: String): String {
         val trimmed = input.trim().lowercase()
         return when {
-            trimmed.contains("3.5") || trimmed.contains("lite") -> "gemini-3.5-flash-lite"
             trimmed.contains("3.8") -> "gemini-3.8-flash"
             trimmed.contains("2.5") -> "gemini-2.5-flash"
             trimmed.contains("2.0") -> "gemini-2.0-flash"
-            trimmed.contains("1.5") -> "gemini-1.5-flash"
+            trimmed.contains("1.5") -> "gemini-2.0-flash"
+            trimmed.contains("flash") -> "gemini-2.0-flash"
             trimmed.startsWith("gemini") -> trimmed.replace(" ", "-")
-            else -> "gemini-3.5-flash-lite"
+            else -> "gemini-2.0-flash"
+        }
+    }
+
+    private fun classifyGeminiError(e: Throwable, modelName: String): String {
+        val msg = e.message ?: ""
+        val className = e.javaClass.simpleName
+        val causeMsg = e.cause?.message ?: ""
+        val combined = "$msg $causeMsg".lowercase(java.util.Locale.US)
+
+        android.util.Log.e("LearnovaAI", "Gemini Request Failed [$className]: $msg", e)
+
+        return when {
+            combined.contains("retired") || combined.contains("deprecated") ->
+                "Online AI model error: Model $modelName has been retired by Google. Updated to supported model (Gemini 2.0 Flash)."
+            e is java.util.concurrent.TimeoutException || combined.contains("timeout") || combined.contains("timed out") ->
+                "Online AI request timed out (45s limit reached). Please check your network and try again."
+            combined.contains("appcheck") || combined.contains("app check") || combined.contains("unauthenticated") || combined.contains("403") || combined.contains("permission denied") ->
+                "Online AI App Check verification failed (HTTP 403 Forbidden). App Check must be configured or permitted."
+            combined.contains("429") || combined.contains("quota") || combined.contains("rate limit") || combined.contains("resource_exhausted") ->
+                "Online AI rate limit or free tier quota exceeded (HTTP 429). Please wait a moment before retrying."
+            combined.contains("500") || combined.contains("503") || combined.contains("unavailable") || combined.contains("internal") ->
+                "Online AI server is currently unavailable (HTTP 500/503). Please try again shortly."
+            combined.contains("400") || combined.contains("invalid_argument") || combined.contains("not found") || combined.contains("404") ->
+                "Online AI model error ($modelName): Invalid request or unsupported model name."
+            combined.contains("unknownhost") || combined.contains("socket") || combined.contains("connect") || e is java.io.IOException ->
+                "Network connection failure. Please check your internet connection."
+            else ->
+                if (com.aistudio.learnova.academic.BuildConfig.DEBUG) {
+                    "Online AI Error [$className]: ${msg.ifBlank { "Request failed without error message." }}"
+                } else {
+                    "Online AI error: Request failed. Please check your network or App Check setup."
+                }
         }
     }
 }

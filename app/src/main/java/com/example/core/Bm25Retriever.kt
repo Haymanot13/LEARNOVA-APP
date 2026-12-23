@@ -35,10 +35,28 @@ object Bm25Retriever {
     }
 
     fun tokenize(text: String): List<String> {
-        return text.lowercase()
+        val baseTokens = text.lowercase()
             .split(Regex("""[^a-zA-Z0-9]+"""))
             .filter { it.length > 1 && it !in stopWords }
             .map { stem(it) }
+
+        val expanded = mutableListOf<String>()
+        for (t in baseTokens) {
+            expanded.add(t)
+            when (t) {
+                "first", "1st" -> expanded.add("1")
+                "second", "2nd" -> expanded.add("2")
+                "third", "3rd" -> expanded.add("3")
+                "fourth", "4th" -> expanded.add("4")
+                "fifth", "5th" -> expanded.add("5")
+                "sixth", "6th" -> expanded.add("6")
+                "seventh", "7th" -> expanded.add("7")
+                "eighth", "8th" -> expanded.add("8")
+                "ninth", "9th" -> expanded.add("9")
+                "tenth", "10th" -> expanded.add("10")
+            }
+        }
+        return expanded
     }
 
     fun search(
@@ -52,7 +70,10 @@ object Bm25Retriever {
         val queryTerms = tokenize(query).distinct()
         if (queryTerms.isEmpty()) return emptyList()
 
-        val docs = chunks.map { tokenize(it.text) }
+        val docs = chunks.map { chunk ->
+            val searchableText = "${chunk.documentTitle} Chapter ${chunk.pageNumber} Slide ${chunk.slideNumber} ${chunk.heading} ${chunk.text}"
+            tokenize(searchableText)
+        }
         val avgDocLen = docs.map { it.size }.average().takeIf { it > 0 } ?: 1.0
         val docFreq = HashMap<String, Int>()
         for (doc in docs) {
