@@ -1057,8 +1057,10 @@ private fun CitationExpandableCard(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
+                    val isDeleted = citation.documentTitle.isBlank() || citation.documentTitle.equals("Source deleted", ignoreCase = true)
+                    val displayTitle = if (isDeleted) "Source deleted" else "${citation.documentTitle} • Page ${citation.pageNumber}"
                     Text(
-                        text = "${citation.documentTitle} • Page ${citation.pageNumber}",
+                        text = displayTitle,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Bold,
                         color = PrimaryGreen

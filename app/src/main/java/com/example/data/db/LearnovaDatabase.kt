@@ -340,6 +340,15 @@ abstract class LearnovaDatabase : RoomDatabase() {
                     ON study_sessions (ownerUid, workspaceId)
                     """.trimIndent()
                 )
+                if (!columnExists(db, "workspaces", "academicYear")) {
+                    db.execSQL("ALTER TABLE workspaces ADD COLUMN academicYear TEXT NOT NULL DEFAULT 'Unsorted'")
+                }
+                if (!columnExists(db, "workspaces", "semester")) {
+                    db.execSQL("ALTER TABLE workspaces ADD COLUMN semester TEXT NOT NULL DEFAULT 'Unsorted'")
+                }
+                if (!columnExists(db, "documents", "fileCategory")) {
+                    db.execSQL("ALTER TABLE documents ADD COLUMN fileCategory TEXT NOT NULL DEFAULT 'Unsorted'")
+                }
             }
         }
 
@@ -378,6 +387,12 @@ abstract class LearnovaDatabase : RoomDatabase() {
             }
         }
 
+        internal val MIGRATION_6_7_to_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_6_7.migrate(db)
+            }
+        }
+
         private fun columnExists(db: SupportSQLiteDatabase, table: String, column: String): Boolean {
             var cursor: android.database.Cursor? = null
             return try {
@@ -411,6 +426,7 @@ abstract class LearnovaDatabase : RoomDatabase() {
                         MIGRATION_1_6, MIGRATION_2_6, MIGRATION_3_6, MIGRATION_4_6,
                         MIGRATION_6_7, MIGRATION_1_7, MIGRATION_2_7, MIGRATION_3_7,
                         MIGRATION_4_7, MIGRATION_5_7
+                        MIGRATION_4_7, MIGRATION_5_7, MIGRATION_6_7_to_7
                     )
                     .build()
                 INSTANCE = instance

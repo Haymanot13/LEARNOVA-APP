@@ -104,6 +104,7 @@ class OfflineLearningTest {
                 LearnovaDatabase.MIGRATION_3_7,
                 LearnovaDatabase.MIGRATION_4_7,
                 LearnovaDatabase.MIGRATION_5_7
+                LearnovaDatabase.MIGRATION_1_7
             )
             .allowMainThreadQueries()
             .build()

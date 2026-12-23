@@ -16,8 +16,8 @@ data class WorkspaceEntity(
     val quizCount: Int,
     val lastStudied: String,
     val isPinned: Boolean,
-    val academicYear: String = "2026",
-    val semester: String = "Semester II"
+    val academicYear: String = "Unsorted",
+    val semester: String = "Unsorted"
 )
 
 @Entity(tableName = "documents")
@@ -34,7 +34,8 @@ data class DocumentEntity(
     val excerpt: String,
     val localFilePath: String = "",
     val fileSizeBytes: Long = 0L,
-    val chapterNumber: Int = 1
+    val chapterNumber: Int = 1,
+    val fileCategory: String = "Unsorted"
 )
 
 @Entity(tableName = "document_chunks")
