@@ -28,6 +28,8 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
@@ -42,6 +44,7 @@ import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -88,12 +91,14 @@ fun DocumentViewerScreen(
     onImportDocumentUrisWithChapter: (List<Uri>, Int) -> Unit = { uris, _ -> onImportDocumentUris(uris) },
     onDeleteDocument: (String) -> Unit = {},
     onGenerateSummary: (Document) -> Unit = {},
+    onToggleBookmark: (String, Boolean) -> Unit = { _, _ -> },
     isImporting: Boolean = false,
     importProgressText: String? = null
 ) {
     val context = LocalContext.current
     var selectedDocToPreview by remember { mutableStateOf<Document?>(null) }
     var docToDelete by remember { mutableStateOf<Document?>(null) }
+    var showBookmarkedOnly by remember { mutableStateOf(false) }
 
     var showUploadChapterDialog by remember { mutableStateOf(false) }
     var targetChapterInput by remember { mutableStateOf("${documents.size + 1}") }
@@ -226,66 +231,108 @@ fun DocumentViewerScreen(
                     )
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    items(documents, key = { it.id }) { doc ->
-                        val fileIcon = getFileIcon(doc.fileType)
-                        LearnovaCard(
-                            modifier = Modifier.fillMaxWidth(),
-                            onClick = { selectedDocToPreview = doc }
-                        ) {
-                            Column(modifier = Modifier.padding(16.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(MaterialTheme.colorScheme.primaryContainer),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = fileIcon,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(12.dp))
-                                        Column {
-                                            Text(
-                                                text = doc.title,
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Spacer(modifier = Modifier.height(2.dp))
-                                            Text(
-                                                text = "Chapter ${doc.chapterNumber} • ${doc.fileName} • ${doc.fileType} • ${doc.fileSizeFormatted}",
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
+                    FilterChip(
+                        selected = !showBookmarkedOnly,
+                        onClick = { showBookmarkedOnly = false },
+                        label = { Text("All (${documents.size})") }
+                    )
+                    FilterChip(
+                        selected = showBookmarkedOnly,
+                        onClick = { showBookmarkedOnly = true },
+                        label = { Text("Bookmarked (${documents.count { it.isBookmarked }})") }
+                    )
+                }
 
-                                    IconButton(
-                                        onClick = { docToDelete = doc },
-                                        modifier = Modifier.size(36.dp)
+                val displayedDocuments = if (showBookmarkedOnly) documents.filter { it.isBookmarked } else documents
+
+                if (displayedDocuments.isEmpty() && showBookmarkedOnly) {
+                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        LearnovaEmptyState(
+                            title = "No Bookmarked Documents",
+                            description = "Click the bookmark icon on any chapter material to add it to your saved bookmarks.",
+                            actionText = "Show All Documents",
+                            onAction = { showBookmarkedOnly = false }
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        items(displayedDocuments, key = { it.id }) { doc ->
+                            val fileIcon = getFileIcon(doc.fileType)
+                            LearnovaCard(
+                                modifier = Modifier.fillMaxWidth(),
+                                onClick = { selectedDocToPreview = doc }
+                            ) {
+                                Column(modifier = Modifier.padding(16.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Delete,
-                                            contentDescription = "Delete Material",
-                                            tint = MaterialTheme.colorScheme.error,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(MaterialTheme.colorScheme.primaryContainer),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = fileIcon,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column {
+                                                Text(
+                                                    text = doc.title,
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(
+                                                    text = "Chapter ${doc.chapterNumber} • ${doc.fileName} • ${doc.fileType} • ${doc.fileSizeFormatted}",
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(
+                                                onClick = { onToggleBookmark(doc.id, !doc.isBookmarked) },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (doc.isBookmarked) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
+                                                    contentDescription = if (doc.isBookmarked) "Remove Bookmark" else "Bookmark Material",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            IconButton(
+                                                onClick = { docToDelete = doc },
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Delete,
+                                                    contentDescription = "Delete Material",
+                                                    tint = MaterialTheme.colorScheme.error,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
                                     }
-                                }
 
                                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -342,8 +389,6 @@ fun DocumentViewerScreen(
                     }
                 }
             }
-        }
-    }
 
     // Upload Chapter Dialog
     if (showUploadChapterDialog) {
@@ -568,6 +613,9 @@ fun DocumentViewerScreen(
             onDismiss = { docToDelete = null }
         )
     }
+}
+}
+}
 }
 
 private fun openOriginalFile(context: Context, doc: Document) {

@@ -267,6 +267,11 @@ fun LearnovaApp(
                         Toast.makeText(context, "Material deleted from course.", Toast.LENGTH_SHORT).show()
                     }
                 },
+                onToggleBookmark = { docId, isBookmarked ->
+                    docCoroutineScope.launch {
+                        repository.toggleDocumentBookmark(docId, isBookmarked)
+                    }
+                },
                 onGenerateSummary = { doc ->
                     repository.sendMessage("Generate a concise study summary for course material: ${doc.title}. Excerpt: ${doc.excerpt}")
                     currentNavDestination = NavDestination.AI_TUTOR

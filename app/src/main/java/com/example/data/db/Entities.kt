@@ -33,7 +33,8 @@ data class DocumentEntity(
     val excerpt: String,
     val localFilePath: String = "",
     val fileSizeBytes: Long = 0L,
-    val chapterNumber: Int = 1
+    val chapterNumber: Int = 1,
+    val isBookmarked: Boolean = false
 )
 
 @Entity(tableName = "document_chunks")

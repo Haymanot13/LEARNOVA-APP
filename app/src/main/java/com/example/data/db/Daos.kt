@@ -52,6 +52,9 @@ interface DocumentDao {
 
     @Query("SELECT COUNT(*) FROM documents WHERE workspaceId = :workspaceId")
     suspend fun getDocumentCountForWorkspace(workspaceId: String): Int
+
+    @Query("UPDATE documents SET isBookmarked = :isBookmarked WHERE id = :id")
+    suspend fun updateDocumentBookmark(id: String, isBookmarked: Boolean)
 }
 
 @Dao

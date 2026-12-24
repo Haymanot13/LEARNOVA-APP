@@ -737,6 +737,10 @@ $wordLimitContext
         db.documentChunkDao().deleteChunksForDocument(documentId)
     }
 
+    suspend fun toggleDocumentBookmark(documentId: String, isBookmarked: Boolean) {
+        db.documentDao().updateDocumentBookmark(documentId, isBookmarked)
+    }
+
     private fun formatBytes(bytes: Long): String = when {
         bytes < 1024L -> "$bytes B"
         bytes < 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0)
@@ -908,7 +912,8 @@ $wordLimitContext
         excerpt = excerpt,
         localFilePath = localFilePath,
         fileSizeBytes = fileSizeBytes,
-        chapterNumber = chapterNumber
+        chapterNumber = chapterNumber,
+        isBookmarked = isBookmarked
     )
 
     private fun DocumentChunkEntity.toDomain() = DocumentChunk(
