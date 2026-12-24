@@ -192,3 +192,67 @@ interface TopicAttemptDao {
     suspend fun insertAttempts(attempts: List<TopicAttemptEntity>)
 }
 
+data class WorkspaceFocusTotalRow(
+    val workspaceId: String,
+    val totalFocusedSeconds: Int,
+    val sessionCount: Int
+)
+
+@Dao
+interface StudySessionDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertSession(session: StudySessionEntity): Long
+
+    @Query("SELECT * FROM study_sessions WHERE ownerUid = :ownerUid ORDER BY endedAtMillis DESC LIMIT :limit")
+    fun observeRecentSessions(ownerUid: String, limit: Int = 50): Flow<List<StudySessionEntity>>
+
+    @Query(
+        """
+        SELECT * FROM study_sessions
+        WHERE ownerUid = :ownerUid AND mode = 'FOCUS' AND status = 'COMPLETED'
+        ORDER BY endedAtMillis DESC
+        """
+    )
+    fun observeCompletedFocusSessions(ownerUid: String): Flow<List<StudySessionEntity>>
+
+    @Query(
+        """
+        SELECT * FROM study_sessions
+        WHERE ownerUid = :ownerUid AND mode = 'FOCUS' AND endedAtMillis >= :sinceMillis
+        ORDER BY endedAtMillis DESC
+        """
+    )
+    fun observeFocusSessionsSince(ownerUid: String, sinceMillis: Long): Flow<List<StudySessionEntity>>
+
+    @Query(
+        """
+        SELECT workspaceId,
+               COALESCE(SUM(actualDurationSeconds), 0) AS totalFocusedSeconds,
+               COUNT(*) AS sessionCount
+        FROM study_sessions
+        WHERE ownerUid = :ownerUid AND mode = 'FOCUS'
+        GROUP BY workspaceId
+        """
+    )
+    fun observeWorkspaceFocusTotals(ownerUid: String): Flow<List<WorkspaceFocusTotalRow>>
+
+    @Query("SELECT * FROM study_sessions WHERE ownerUid = :ownerUid AND id = :sessionId LIMIT 1")
+    suspend fun getSessionById(ownerUid: String, sessionId: String): StudySessionEntity?
+
+    @Query("SELECT * FROM study_sessions WHERE ownerUid = :ownerUid ORDER BY endedAtMillis DESC")
+    suspend fun getAllSessionsForUser(ownerUid: String): List<StudySessionEntity>
+
+    @Query(
+        """
+        SELECT COALESCE(SUM(actualDurationSeconds), 0)
+        FROM study_sessions
+        WHERE ownerUid = :ownerUid AND workspaceId = :workspaceId AND mode = 'FOCUS'
+        """
+    )
+    suspend fun getTotalFocusedSecondsForWorkspace(ownerUid: String, workspaceId: String): Int
+
+    @Query("DELETE FROM study_sessions WHERE ownerUid = :ownerUid AND id = :sessionId")
+    suspend fun deleteSession(ownerUid: String, sessionId: String)
+}
+
+

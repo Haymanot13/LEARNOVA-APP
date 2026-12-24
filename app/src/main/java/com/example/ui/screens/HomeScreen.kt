@@ -27,6 +27,7 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -51,6 +52,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.model.FocusDailySummary
+import com.example.model.FocusPhase
 import com.example.model.InferenceMode
 import com.example.model.Workspace
 import com.example.ui.components.LearnovaButton
@@ -71,7 +74,12 @@ fun HomeScreen(
     onOpenQuizCreation: () -> Unit,
     onOpenChat: () -> Unit = {},
     onStartQuickQuiz: (workspaceId: String, count: Int, difficulty: String) -> Unit = { _, _, _ -> },
-    studentName: String = ""
+    studentName: String = "",
+    focusDailySummary: FocusDailySummary = FocusDailySummary(),
+    activeFocusPhase: FocusPhase? = null,
+    activeFocusRemainingText: String? = null,
+    isFocusTimerRunning: Boolean = false,
+    onOpenFocusMode: () -> Unit = {}
 ) {
     var queryText by remember { mutableStateOf("") }
     val displayName = studentName.trim()
@@ -167,6 +175,14 @@ fun HomeScreen(
                                 },
                                 leadingIcon = { Icon(Icons.Default.AutoAwesome, contentDescription = null) }
                             )
+                            DropdownMenuItem(
+                                text = { Text("Start Focus Session") },
+                                onClick = {
+                                    showQuickMenu = false
+                                    onOpenFocusMode()
+                                },
+                                leadingIcon = { Icon(Icons.Default.Timer, contentDescription = null) }
+                            )
                         }
                     }
                 }
@@ -247,6 +263,66 @@ fun HomeScreen(
                     unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerLowest
                 )
             )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            // SECTION: FOCUS MODE CARD
+            LearnovaCard(
+                modifier = Modifier.fillMaxWidth(),
+                onClick = onOpenFocusMode
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(MaterialTheme.colorScheme.primaryContainer),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Timer,
+                            contentDescription = "Focus Mode",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (activeFocusRemainingText != null) {
+                                val phaseLabel = when (activeFocusPhase) {
+                                    FocusPhase.SHORT_BREAK -> "Short Break"
+                                    FocusPhase.LONG_BREAK -> "Long Break"
+                                    FocusPhase.FOCUS, null -> "Focus"
+                                }
+                                if (isFocusTimerRunning) "$phaseLabel • $activeFocusRemainingText"
+                                else "$phaseLabel Paused • $activeFocusRemainingText"
+                            } else {
+                                "Focus Mode"
+                            },
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "${focusDailySummary.focusedMinutesToday}/${focusDailySummary.dailyGoalMinutes} min today • ${focusDailySummary.currentStreakDays}d streak",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    LearnovaButton(
+                        text = if (activeFocusRemainingText != null) "Open" else "Start",
+                        onClick = onOpenFocusMode,
+                        modifier = Modifier.height(36.dp)
+                    )
+                }
+            }
 
             Spacer(modifier = Modifier.height(20.dp))
 
