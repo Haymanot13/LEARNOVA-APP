@@ -23,7 +23,6 @@ import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Quiz
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -65,12 +64,9 @@ fun StudyModeScreen(
     onExplainTopic: suspend (workspaceId: String, topic: String) -> String = { _, _ -> "" },
     onSummarizeNotes: suspend (workspaceId: String) -> String = { _ -> "" },
     onStartQuiz: (workspaceId: String, count: Int, difficulty: String) -> Unit = { _, _, _ -> },
-    onOpenCourses: () -> Unit = {},
-    onOpenFocusMode: (workspaceId: String) -> Unit = {}
+    onOpenCourses: () -> Unit = {}
 ) {
     var selectedOption by remember { mutableStateOf(StudyOption.EXPLAIN) }
-    var selectedWsId by remember(workspaces) { mutableStateOf(workspaces.firstOrNull()?.id.orEmpty()) }
-    val selectedWorkspace = workspaces.firstOrNull { it.id == selectedWsId } ?: workspaces.firstOrNull()
     var resultText by remember { mutableStateOf<String?>(null) }
     var resultTitle by remember { mutableStateOf("") }
     var isGenerating by remember { mutableStateOf(false) }
@@ -244,8 +240,9 @@ fun StudyModeScreen(
                         }
                     }
                 } else {
+                    var selectedWsId by remember(workspaces) { mutableStateOf(workspaces.first().id) }
                     var showWsDropdown by remember { mutableStateOf(false) }
-                    val selectedWs = selectedWorkspace ?: workspaces.first()
+                    val selectedWs = workspaces.firstOrNull { it.id == selectedWsId } ?: workspaces.first()
 
                     Card(
                         modifier = Modifier.fillMaxWidth(),
@@ -459,59 +456,6 @@ fun StudyModeScreen(
                                 }
                             }
                         }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(16.dp))
-
-            Card(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpenFocusMode(selectedWorkspace?.id.orEmpty()) },
-                shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLowest)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.primaryContainer),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Timer,
-                            contentDescription = "Focus Mode",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "Pomodoro Focus Timer",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Track distraction-free study sessions offline.",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(8.dp))
-                    OutlinedButton(
-                        onClick = { onOpenFocusMode(selectedWorkspace?.id.orEmpty()) },
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Text("Open", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

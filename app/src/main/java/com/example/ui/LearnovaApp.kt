@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -21,9 +20,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.google.firebase.auth.FirebaseAuth
 import com.example.ai.ModelManager
@@ -42,7 +38,6 @@ import com.example.ui.screens.DocumentViewerScreen
 import com.example.ui.screens.ExportCenterScreen
 import com.example.ui.screens.ExportPipelineScreen
 import com.example.ui.screens.ExportSuccessScreen
-import com.example.ui.screens.FocusModeScreen
 import com.example.ui.screens.ForgotPasswordScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LoginScreen
@@ -57,8 +52,6 @@ import com.example.ui.screens.RegisterScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.StudyModeScreen
 import com.example.ui.screens.WorkspacesScreen
-import com.example.ui.viewmodel.FocusTimerViewModel
-import com.example.ui.viewmodel.FocusTimerViewModelFactory
 import com.example.ui.viewmodel.MaterialsViewModel
 import com.example.ui.viewmodel.MaterialsViewModelFactory
 import kotlinx.coroutines.CoroutineScope
@@ -80,8 +73,7 @@ enum class ScreenState {
     EXPORT_CENTER,
     EXPORT_PIPELINE,
     EXPORT_SUCCESS,
-    SETTINGS,
-    FOCUS_MODE
+    SETTINGS
 }
 
 @Composable
@@ -112,38 +104,10 @@ fun LearnovaApp(
     val downloadProgress by modelManager.activeDownloadProgress.collectAsState()
     val isAuthenticated by authRepository.isAuthenticated.collectAsState()
     val currentUser by authRepository.currentUser.collectAsState()
-    val focusOwnerUid = if (isAuthenticated) {
-        currentUser?.id ?: FirebaseAuth.getInstance().currentUser?.uid ?: "local_student"
-    } else {
-        ""
-    }
-    val application = context.applicationContext as Application
-    val focusViewModel: FocusTimerViewModel = viewModel(
-        factory = remember(application) {
-            FocusTimerViewModelFactory(application, focusOwnerUid)
-        }
-    )
-    val focusUiState by focusViewModel.uiState.collectAsState()
-    val lifecycleOwner = LocalLifecycleOwner.current
-
-    LaunchedEffect(focusOwnerUid) {
-        focusViewModel.setOwnerUid(focusOwnerUid)
-    }
-
-    DisposableEffect(lifecycleOwner, focusViewModel) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                focusViewModel.onAppResumed()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
     LaunchedEffect(isAuthenticated) {
         if (isAuthenticated && (screenState == ScreenState.LOGIN || screenState == ScreenState.REGISTER)) {
             screenState = ScreenState.MAIN
-        } else if (!isAuthenticated && (screenState == ScreenState.MAIN || screenState == ScreenState.PROFILE || screenState == ScreenState.FOCUS_MODE)) {
+        } else if (!isAuthenticated && (screenState == ScreenState.MAIN || screenState == ScreenState.PROFILE)) {
             screenState = ScreenState.LOGIN
         }
     }
@@ -455,25 +419,6 @@ fun LearnovaApp(
             )
         }
 
-        ScreenState.FOCUS_MODE -> {
-            FocusModeScreen(
-                uiState = focusUiState,
-                workspaces = workspaces,
-                onBack = { screenState = ScreenState.MAIN },
-                onStartOrResume = { focusViewModel.startOrResume() },
-                onPause = { focusViewModel.pause() },
-                onReset = { focusViewModel.reset() },
-                onSkip = { focusViewModel.skipToNextPhase() },
-                onSelectPhase = { focusViewModel.selectPhase(it) },
-                onSelectWorkspace = { focusViewModel.selectWorkspace(it) },
-                onUpdateTopicName = { focusViewModel.updateTopicName(it) },
-                onFinishAndSave = { notes -> focusViewModel.finishAndSave(notes) },
-                onUpdateSettings = { focusViewModel.updateSettings(it) },
-                onDeleteSession = { focusViewModel.deleteSession(it) },
-                onClearStatusMessage = { focusViewModel.clearStatusMessage() }
-            )
-        }
-
         ScreenState.MAIN -> {
             Scaffold(
                 topBar = {
@@ -521,16 +466,6 @@ fun LearnovaApp(
                                     repository.setCurrentWorkspace(wsId)
                                     repository.generateQuiz("Quick Quiz", count, difficulty)
                                     screenState = ScreenState.QUIZ_ATTEMPT
-                                },
-                                focusDailySummary = focusUiState.dailySummary,
-                                activeFocusPhase = if (focusUiState.isTimerActive) focusUiState.phase else null,
-                                activeFocusRemainingText = if (focusUiState.isTimerActive) focusUiState.formattedRemaining else null,
-                                isFocusTimerRunning = focusUiState.status == com.example.model.TimerStatus.RUNNING,
-                                onOpenFocusMode = {
-                                    if (!focusUiState.isTimerActive && focusUiState.selectedWorkspaceId.isBlank() && currentWorkspaceId.isNotBlank()) {
-                                        focusViewModel.selectWorkspace(currentWorkspaceId)
-                                    }
-                                    screenState = ScreenState.FOCUS_MODE
                                 }
                             )
                         }
@@ -675,12 +610,6 @@ fun LearnovaApp(
                                 },
                                 onOpenCourses = {
                                     currentNavDestination = NavDestination.COURSES
-                                },
-                                onOpenFocusMode = { wsId ->
-                                    if (wsId.isNotBlank() && !focusUiState.isTimerActive) {
-                                        focusViewModel.selectWorkspace(wsId)
-                                    }
-                                    screenState = ScreenState.FOCUS_MODE
                                 }
                             )
                         }

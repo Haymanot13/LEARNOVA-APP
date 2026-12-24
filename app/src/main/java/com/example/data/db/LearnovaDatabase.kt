@@ -19,8 +19,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         StudentMaterialStateEntity::class,
         PendingMaterialSyncEntity::class,
         DocumentEmbeddingEntity::class,
-        TopicAttemptEntity::class,
-StudySessionEntity::class
+        TopicAttemptEntity::class
     ],
     version = 7,
     exportSchema = false
@@ -37,7 +36,6 @@ abstract class LearnovaDatabase : RoomDatabase() {
     abstract fun pendingMaterialSyncDao(): PendingMaterialSyncDao
     abstract fun documentEmbeddingDao(): DocumentEmbeddingDao
     abstract fun topicAttemptDao(): TopicAttemptDao
-abstract fun studySessionDao(): StudySessionDao
 
     companion object {
         @Volatile
@@ -309,63 +307,12 @@ abstract fun studySessionDao(): StudySessionDao
         }
 
         internal val MIGRATION_6_7 = object : Migration(6, 7) {
-    override fun migrate(db: SupportSQLiteDatabase) {
-
-        // Document bookmarks
-        if (!columnExists(db, "documents", "isBookmarked")) {
-            db.execSQL(
-                "ALTER TABLE documents ADD COLUMN isBookmarked INTEGER NOT NULL DEFAULT 0"
-            )
+            override fun migrate(db: SupportSQLiteDatabase) {
+                if (!columnExists(db, "documents", "isBookmarked")) {
+                    db.execSQL("ALTER TABLE documents ADD COLUMN isBookmarked INTEGER NOT NULL DEFAULT 0")
+                }
+            }
         }
-
-        // Study sessions
-        db.execSQL("""
-            CREATE TABLE IF NOT EXISTS study_sessions (
-                id TEXT NOT NULL PRIMARY KEY,
-                ownerUid TEXT NOT NULL,
-                workspaceId TEXT NOT NULL,
-                topicName TEXT NOT NULL,
-                mode TEXT NOT NULL,
-                plannedDurationSeconds INTEGER NOT NULL,
-                actualDurationSeconds INTEGER NOT NULL,
-                startedAtMillis INTEGER NOT NULL,
-                endedAtMillis INTEGER NOT NULL,
-                status TEXT NOT NULL,
-                cycleIndex INTEGER NOT NULL,
-                notes TEXT NOT NULL DEFAULT ''
-            )
-        """)
-
-        db.execSQL("""
-            CREATE INDEX IF NOT EXISTS index_study_sessions_ownerUid_startedAtMillis
-            ON study_sessions (ownerUid, startedAtMillis)
-        """)
-
-        db.execSQL("""
-            CREATE INDEX IF NOT EXISTS index_study_sessions_ownerUid_workspaceId
-            ON study_sessions (ownerUid, workspaceId)
-        """)
-
-        // File organization
-        if (!columnExists(db, "workspaces", "academicYear")) {
-            db.execSQL(
-                "ALTER TABLE workspaces ADD COLUMN academicYear TEXT NOT NULL DEFAULT 'Unsorted'"
-            )
-        }
-
-        if (!columnExists(db, "workspaces", "semester")) {
-            db.execSQL(
-                "ALTER TABLE workspaces ADD COLUMN semester TEXT NOT NULL DEFAULT 'Unsorted'"
-            )
-        }
-
-        if (!columnExists(db, "documents", "fileCategory")) {
-            db.execSQL(
-                "ALTER TABLE documents ADD COLUMN fileCategory TEXT NOT NULL DEFAULT 'Unsorted'"
-            )
-        }
-    }
-}
 
         internal val MIGRATION_1_7 = object : Migration(1, 7) {
             override fun migrate(db: SupportSQLiteDatabase) {

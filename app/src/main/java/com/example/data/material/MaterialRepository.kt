@@ -10,18 +10,16 @@ import kotlinx.coroutines.tasks.await
 
 class MaterialRepository(context: Context) {
     private val appContext = context.applicationContext
-    private val auth = runCatching { FirebaseAuth.getInstance() }.getOrNull()
-    private val firestore = runCatching { FirebaseFirestore.getInstance() }.getOrNull()
+    private val auth = FirebaseAuth.getInstance()
+    private val firestore = FirebaseFirestore.getInstance()
     private val db = LearnovaDatabase.getDatabase(appContext)
 
     fun observeCachedPublishedMaterials() =
         db.cachedMaterialDao().observePublished().map { rows -> rows.map(LearningMaterial::fromCache) }
 
     suspend fun refreshPublishedMaterials(): List<LearningMaterial> {
-        val currentAuth = auth ?: throw IllegalStateException("Firebase Authentication is not configured (missing google-services.json).")
-        val currentFirestore = firestore ?: throw IllegalStateException("Firebase Firestore is not configured (missing google-services.json).")
-        requireNotNull(currentAuth.currentUser) { "Sign in to browse learning materials." }
-        val snapshots = currentFirestore.collection("materials")
+        requireNotNull(auth.currentUser) { "Sign in to browse learning materials." }
+        val snapshots = firestore.collection("materials")
             .whereEqualTo("isPublished", true)
             .get()
             .await()
@@ -37,10 +35,8 @@ class MaterialRepository(context: Context) {
         if (cached != null && !ConnectivityObserver(appContext).isOnline) {
             return LearningMaterial.fromCache(cached).takeIf { it.isPublished }
         }
-        val currentAuth = auth ?: throw IllegalStateException("Firebase Authentication is not configured (missing google-services.json).")
-        val currentFirestore = firestore ?: throw IllegalStateException("Firebase Firestore is not configured (missing google-services.json).")
-        requireNotNull(currentAuth.currentUser) { "Sign in to access learning materials." }
-        val snapshot = currentFirestore.collection("materials").document(materialId).get().await()
+        requireNotNull(auth.currentUser) { "Sign in to access learning materials." }
+        val snapshot = firestore.collection("materials").document(materialId).get().await()
         val material = LearningMaterial.from(snapshot)?.takeIf { it.isPublished } ?: return null
         if (!MaterialFileValidator.safeStoragePath(material.id, material.storagePath)) return null
         db.cachedMaterialDao().upsert(material.toCache())
