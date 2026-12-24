@@ -95,6 +95,12 @@ class TopicWeaknessTest {
                 LearnovaDatabase.MIGRATION_1_5,
                 LearnovaDatabase.MIGRATION_5_6,
                 LearnovaDatabase.MIGRATION_1_6,
+                LearnovaDatabase.MIGRATION_6_7,
+                LearnovaDatabase.MIGRATION_1_7,
+                LearnovaDatabase.MIGRATION_2_7,
+                LearnovaDatabase.MIGRATION_3_7,
+                LearnovaDatabase.MIGRATION_4_7,
+                LearnovaDatabase.MIGRATION_5_7
                 LearnovaDatabase.MIGRATION_5_7,
                 LearnovaDatabase.MIGRATION_6_7,
                 LearnovaDatabase.MIGRATION_1_7

@@ -1,6 +1,7 @@
 package com.example.data.db
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "workspaces")
@@ -150,4 +151,27 @@ data class TopicAttemptEntity(
     val isCorrect: Boolean,
     val timestamp: Long
 )
+
+@Entity(
+    tableName = "study_sessions",
+    indices = [
+        Index(value = ["ownerUid", "startedAtMillis"]),
+        Index(value = ["ownerUid", "workspaceId"])
+    ]
+)
+data class StudySessionEntity(
+    @PrimaryKey val id: String,
+    val ownerUid: String,
+    val workspaceId: String,
+    val topicName: String,
+    val mode: String,
+    val plannedDurationSeconds: Int,
+    val actualDurationSeconds: Int,
+    val startedAtMillis: Long,
+    val endedAtMillis: Long,
+    val status: String,
+    val cycleIndex: Int,
+    val notes: String = ""
+)
+
 
