@@ -33,6 +33,22 @@ class FocusPreferencesDataStore(
 ) {
     constructor(context: Context) : this(context.applicationContext.focusModeDataStore)
 
+    private val activeOwnerUidKey = stringPreferencesKey("focus_active_owner_uid")
+
+    suspend fun getActiveOwnerUid(): String =
+        dataStore.data.catch { emit(emptyPreferences()) }.first()[activeOwnerUidKey].orEmpty()
+
+    suspend fun saveActiveOwnerUid(ownerUid: String) {
+        dataStore.edit { prefs ->
+            val cleanUid = ownerUid.trim()
+            if (cleanUid.isBlank()) {
+                prefs.remove(activeOwnerUidKey)
+            } else {
+                prefs[activeOwnerUidKey] = cleanUid
+            }
+        }
+    }
+
     private fun safeKeyPrefix(ownerUid: String): String {
         val sanitized = ownerUid.replace(Regex("[^a-zA-Z0-9_]"), "_")
         return "u_${sanitized.ifBlank { "local_student" }}_"
@@ -63,6 +79,7 @@ class FocusPreferencesDataStore(
     private fun snapSegmentStartElapsedKey(uid: String) = longPreferencesKey("${safeKeyPrefix(uid)}snap_seg_start_elapsed")
     private fun snapCompletedCyclesKey(uid: String) = intPreferencesKey("${safeKeyPrefix(uid)}snap_completed_cycles")
     private fun snapSessionRecordedKey(uid: String) = booleanPreferencesKey("${safeKeyPrefix(uid)}snap_session_recorded")
+    private fun snapBootIdKey(uid: String) = stringPreferencesKey("${safeKeyPrefix(uid)}snap_boot_id")
 
     fun observeSettings(ownerUid: String): Flow<FocusSettings> = dataStore.data
         .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
@@ -109,7 +126,8 @@ class FocusPreferencesDataStore(
             activeSegmentStartEpochMillis = prefs[snapSegmentStartEpochKey(ownerUid)],
             activeSegmentStartElapsedRealtimeMillis = prefs[snapSegmentStartElapsedKey(ownerUid)],
             completedFocusCycles = prefs[snapCompletedCyclesKey(ownerUid)] ?: 0,
-            sessionRecorded = prefs[snapSessionRecordedKey(ownerUid)] ?: false
+            sessionRecorded = prefs[snapSessionRecordedKey(ownerUid)] ?: false,
+            bootId = prefs[snapBootIdKey(ownerUid)]
         )
     }
 
@@ -129,6 +147,8 @@ class FocusPreferencesDataStore(
             prefs[snapAccumulatedActiveKey(uid)] = snapshot.accumulatedActiveMillis
             prefs[snapCompletedCyclesKey(uid)] = snapshot.completedFocusCycles
             prefs[snapSessionRecordedKey(uid)] = snapshot.sessionRecorded
+            snapshot.bootId?.let { prefs[snapBootIdKey(uid)] = it }
+                ?: prefs.remove(snapBootIdKey(uid))
 
             snapshot.endEpochMillis?.let { prefs[snapEndEpochKey(uid)] = it } ?: prefs.remove(snapEndEpochKey(uid))
             snapshot.endElapsedRealtimeMillis?.let { prefs[snapEndElapsedKey(uid)] = it } ?: prefs.remove(snapEndElapsedKey(uid))
@@ -156,6 +176,7 @@ class FocusPreferencesDataStore(
             prefs.remove(snapSegmentStartElapsedKey(ownerUid))
             prefs.remove(snapCompletedCyclesKey(ownerUid))
             prefs.remove(snapSessionRecordedKey(ownerUid))
+            prefs.remove(snapBootIdKey(ownerUid))
         }
     }
 

@@ -67,7 +67,8 @@ data class ActiveTimerSnapshot(
     val activeSegmentStartEpochMillis: Long?,
     val activeSegmentStartElapsedRealtimeMillis: Long?,
     val completedFocusCycles: Int,
-    val sessionRecorded: Boolean = false
+    val sessionRecorded: Boolean = false,
+    val bootId: String? = null
 )
 
 data class WorkspaceFocusTotal(
