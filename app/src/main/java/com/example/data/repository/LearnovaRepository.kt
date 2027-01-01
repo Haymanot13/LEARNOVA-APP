@@ -5,6 +5,10 @@ import com.example.data.db.DocumentChunkEntity
 import com.example.data.db.DocumentEntity
 import com.example.data.db.LearnovaDatabase
 import com.example.data.db.WorkspaceEntity
+import com.example.data.db.AnsweredQuestionEntity
+import com.example.core.WeaknessCalculator
+import com.example.core.TopicWeakness
+import com.google.firebase.auth.FirebaseAuth
 import com.example.model.ChatMessage
 import com.example.model.Citation
 import com.example.model.CloudProviderConfig
@@ -791,6 +795,54 @@ $wordLimitContext
         )
         _lastQuizAttempt.value = attempt
         _activeQuiz.value = currentQuiz.copy(lastScorePercent = score)
+
+        val uid = FirebaseAuth.getInstance().currentUser?.uid
+        val wsId = _currentWorkspaceId.value
+        if (uid != null) {
+            scope.launch {
+                val answeredEntities = currentQuiz.questions.mapIndexed { idx, q ->
+                    val selected = selectedAnswers[idx] ?: -1
+                    val isCorrect = (selected == q.correctIndex)
+                    val rawTopic = currentQuiz.topic.ifBlank { currentQuiz.title.ifBlank { "General" } }
+                    val cleanTopic = if (rawTopic.equals("Passage", ignoreCase = true)) "General" else rawTopic
+                    val pageNum = q.slideCitation.let { citation ->
+                        val digits = citation.filter { it.isDigit() }
+                        digits.toIntOrNull() ?: 1
+                    }
+
+                    AnsweredQuestionEntity(
+                        id = "ans_${System.currentTimeMillis()}_${idx}_${java.util.UUID.randomUUID()}",
+                        ownerUid = uid,
+                        workspaceId = wsId,
+                        topic = cleanTopic,
+                        pageNumber = pageNum,
+                        isCorrect = isCorrect,
+                        timestamp = System.currentTimeMillis(),
+                        questionText = q.questionText
+                    )
+                }
+                db.answeredQuestionDao().insertAnsweredQuestions(answeredEntities)
+            }
+        }
+    }
+
+    suspend fun getWeakTopics(workspaceId: String): List<TopicWeakness> {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid ?: return emptyList()
+        val entities = db.answeredQuestionDao().getAnsweredQuestions(uid, workspaceId)
+        val records = entities.map { 
+            WeaknessCalculator.AnswerRecord(
+                topic = it.topic,
+                isCorrect = it.isCorrect,
+                timestamp = it.timestamp,
+                pageNumber = it.pageNumber
+            )
+        }
+        val chunks = db.documentChunkDao().getChunksByWorkspace(workspaceId)
+        val knownTopics = chunks.map { 
+            val h = it.heading
+            if (h.isBlank() || h.equals("Passage", ignoreCase = true)) "General" else h
+        }.toSet()
+        return WeaknessCalculator.calculateWeakness(records, knownTopics)
     }
 
     private suspend fun seedInitialDataIfEmpty() {

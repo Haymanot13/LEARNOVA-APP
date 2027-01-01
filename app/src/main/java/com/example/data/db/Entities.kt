@@ -138,3 +138,15 @@ data class DocumentEmbeddingEntity(
     val dimensions: Int,
     val embeddingVector: ByteArray
 )
+
+@Entity(tableName = "answered_questions")
+data class AnsweredQuestionEntity(
+    @PrimaryKey val id: String,
+    val ownerUid: String,
+    val workspaceId: String,
+    val topic: String,
+    val pageNumber: Int,
+    val isCorrect: Boolean,
+    val timestamp: Long,
+    val questionText: String
+)

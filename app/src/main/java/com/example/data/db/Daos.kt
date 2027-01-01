@@ -173,3 +173,18 @@ interface DocumentEmbeddingDao {
     @Query("DELETE FROM document_embeddings WHERE documentId = :documentId")
     suspend fun deleteEmbeddingsForDocument(documentId: String)
 }
+
+@Dao
+interface AnsweredQuestionDao {
+    @Query("SELECT * FROM answered_questions WHERE ownerUid = :ownerUid AND workspaceId = :workspaceId ORDER BY timestamp DESC")
+    suspend fun getAnsweredQuestions(ownerUid: String, workspaceId: String): List<AnsweredQuestionEntity>
+
+    @Query("SELECT * FROM answered_questions WHERE ownerUid = :ownerUid AND workspaceId = :workspaceId ORDER BY timestamp DESC")
+    fun observeAnsweredQuestions(ownerUid: String, workspaceId: String): Flow<List<AnsweredQuestionEntity>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAnsweredQuestion(question: AnsweredQuestionEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAnsweredQuestions(questions: List<AnsweredQuestionEntity>)
+}
