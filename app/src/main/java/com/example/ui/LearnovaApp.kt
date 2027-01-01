@@ -4,7 +4,11 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import android.app.Application
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -61,6 +65,7 @@ import com.example.ui.viewmodel.FocusTimerViewModel
 import com.example.ui.viewmodel.FocusTimerViewModelFactory
 import com.example.ui.viewmodel.MaterialsViewModel
 import com.example.ui.viewmodel.MaterialsViewModelFactory
+import com.example.focus.intelligence.PostFocusActionType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -91,6 +96,9 @@ fun LearnovaApp(
     modelManager: ModelManager
 ) {
     val context = LocalContext.current
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { /* Timer persistence remains independent of permission result. */ }
     var screenState by remember {
         mutableStateOf(
             if (authRepository.hasAuthenticatedUser) ScreenState.MAIN else ScreenState.LOGIN
@@ -470,7 +478,37 @@ fun LearnovaApp(
                 onFinishAndSave = { notes -> focusViewModel.finishAndSave(notes) },
                 onUpdateSettings = { focusViewModel.updateSettings(it) },
                 onDeleteSession = { focusViewModel.deleteSession(it) },
-                onClearStatusMessage = { focusViewModel.clearStatusMessage() }
+                onClearStatusMessage = { focusViewModel.clearStatusMessage() },
+                onRecommendationAction = { action ->
+                    when (action.type) {
+                        PostFocusActionType.GENERATE_QUIZ,
+                        PostFocusActionType.REVIEW_FLASHCARDS -> {
+                            if (action.targetWorkspaceId.isNotBlank()) {
+                                repository.setCurrentWorkspace(action.targetWorkspaceId)
+                                focusViewModel.selectWorkspace(action.targetWorkspaceId)
+                            }
+                            screenState = ScreenState.QUIZ_CREATION
+                        }
+                        PostFocusActionType.READ_DOCUMENT -> {
+                            if (action.targetWorkspaceId.isNotBlank()) {
+                                repository.setCurrentWorkspace(action.targetWorkspaceId)
+                                focusViewModel.selectWorkspace(action.targetWorkspaceId)
+                                currentNavDestination = NavDestination.COURSES
+                            }
+                            screenState = ScreenState.MAIN
+                        }
+                        PostFocusActionType.TAKE_BREAK -> {
+                            if (!focusUiState.isTimerActive) {
+                                focusViewModel.selectPhase(com.example.model.FocusPhase.SHORT_BREAK)
+                            }
+                        }
+                    }
+                },
+                onRequestNotificationPermission = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    }
+                }
             )
         }
 

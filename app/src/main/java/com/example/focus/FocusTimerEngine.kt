@@ -7,6 +7,7 @@ import com.example.model.FocusSettings
 import com.example.model.StudySession
 import com.example.model.StudySessionStatus
 import com.example.model.TimerStatus
+import java.io.File
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.abs
@@ -14,11 +15,19 @@ import kotlin.math.abs
 interface FocusClock {
     fun epochMillis(): Long
     fun elapsedRealtimeMillis(): Long
+    fun bootId(): String? = null
 }
 
 object SystemFocusClock : FocusClock {
+    private val currentBootId: String? by lazy {
+        runCatching {
+            File("/proc/sys/kernel/random/boot_id").readText().trim().takeIf { it.isNotBlank() }
+        }.getOrNull()
+    }
+
     override fun epochMillis(): Long = System.currentTimeMillis()
     override fun elapsedRealtimeMillis(): Long = SystemClock.elapsedRealtime()
+    override fun bootId(): String? = currentBootId
 }
 
 data class TimerTransitionResult(
@@ -67,7 +76,8 @@ class FocusTimerEngine(
             activeSegmentStartEpochMillis = null,
             activeSegmentStartElapsedRealtimeMillis = null,
             completedFocusCycles = completedFocusCycles.coerceAtLeast(0),
-            sessionRecorded = false
+            sessionRecorded = false,
+            bootId = clock.bootId()
         )
     }
 
@@ -107,6 +117,7 @@ class FocusTimerEngine(
             accumulatedActiveMillis = accumulated,
             activeSegmentStartEpochMillis = nowEpoch,
             activeSegmentStartElapsedRealtimeMillis = nowElapsed,
+            bootId = clock.bootId(),
             sessionRecorded = recorded
         )
         return TimerTransitionResult(updated, remainingMillis = durationMillis)
@@ -134,7 +145,8 @@ class FocusTimerEngine(
             remainingMillisWhenPaused = remaining,
             accumulatedActiveMillis = current.accumulatedActiveMillis + segmentElapsed,
             activeSegmentStartEpochMillis = null,
-            activeSegmentStartElapsedRealtimeMillis = null
+            activeSegmentStartElapsedRealtimeMillis = null,
+            bootId = clock.bootId()
         )
         return TimerTransitionResult(updated, remainingMillis = remaining)
     }
@@ -147,13 +159,39 @@ class FocusTimerEngine(
         val nowElapsed = clock.elapsedRealtimeMillis()
         val remaining = computeRemainingMillis(current, nowEpoch, nowElapsed)
         if (remaining > 0L) {
-            return TimerTransitionResult(current, remainingMillis = remaining)
+            val currentBootId = clock.bootId()
+            val sameBoot = isSameBoot(current, currentBootId, nowEpoch, nowElapsed)
+            val rebased = if (sameBoot) {
+                val correctedEndEpoch = nowEpoch + remaining
+                if (current.endEpochMillis == null ||
+                    abs(correctedEndEpoch - current.endEpochMillis) > CLOCK_REBASE_TOLERANCE_MS
+                ) {
+                    current.copy(
+                        endEpochMillis = correctedEndEpoch,
+                        savedAtEpochMillis = nowEpoch,
+                        savedAtElapsedRealtimeMillis = nowElapsed,
+                        bootId = currentBootId
+                    )
+                } else {
+                    current
+                }
+            } else {
+                val activeSegment = computeActiveSegmentMillis(current, nowEpoch, nowElapsed)
+                current.copy(
+                    endEpochMillis = nowEpoch + remaining,
+                    endElapsedRealtimeMillis = nowElapsed + remaining,
+                    savedAtEpochMillis = nowEpoch,
+                    savedAtElapsedRealtimeMillis = nowElapsed,
+                    accumulatedActiveMillis = current.accumulatedActiveMillis + activeSegment,
+                    activeSegmentStartEpochMillis = nowEpoch,
+                    activeSegmentStartElapsedRealtimeMillis = nowElapsed,
+                    bootId = currentBootId
+                )
+            }
+            return TimerTransitionResult(rebased, remainingMillis = remaining)
         }
         val completed = completeRunningSession(current, nowEpoch, nowElapsed)
-        val autoStart = when (current.phase) {
-            FocusPhase.FOCUS -> settings.autoStartBreaks
-            FocusPhase.SHORT_BREAK, FocusPhase.LONG_BREAK -> settings.autoStartFocus
-        }
+        val autoStart = shouldAutoStartAfter(current.phase, settings)
         return completed.copy(shouldAutoStartNextPhase = autoStart)
     }
 
@@ -274,6 +312,10 @@ class FocusTimerEngine(
         nowElapsed: Long
     ): Boolean {
         if (snapshot.endElapsedRealtimeMillis == null) return false
+        val currentBootId = clock.bootId()
+        if (snapshot.bootId != null && currentBootId != null) {
+            return snapshot.bootId == currentBootId
+        }
         if (nowElapsed < snapshot.savedAtElapsedRealtimeMillis) return false
         val elapsedDelta = nowElapsed - snapshot.savedAtElapsedRealtimeMillis
         val epochDelta = nowEpoch - snapshot.savedAtEpochMillis
@@ -330,6 +372,11 @@ class FocusTimerEngine(
         }
     }
 
+    fun shouldAutoStartAfter(phase: FocusPhase, settings: FocusSettings): Boolean = when (phase) {
+        FocusPhase.FOCUS -> settings.autoStartBreaks
+        FocusPhase.SHORT_BREAK, FocusPhase.LONG_BREAK -> settings.autoStartFocus
+    }
+
     private fun completeRunningSession(
         current: ActiveTimerSnapshot,
         nowEpoch: Long,
@@ -365,8 +412,6 @@ class FocusTimerEngine(
 
         val completed = current.copy(
             status = TimerStatus.PHASE_COMPLETE,
-            endEpochMillis = null,
-            endElapsedRealtimeMillis = null,
             savedAtEpochMillis = nowEpoch,
             savedAtElapsedRealtimeMillis = nowElapsed,
             remainingMillisWhenPaused = 0L,
@@ -374,7 +419,8 @@ class FocusTimerEngine(
             activeSegmentStartEpochMillis = null,
             activeSegmentStartElapsedRealtimeMillis = null,
             completedFocusCycles = newCycles,
-            sessionRecorded = current.sessionRecorded || shouldPersist
+            sessionRecorded = current.sessionRecorded || shouldPersist,
+            bootId = clock.bootId()
         )
         return TimerTransitionResult(
             snapshot = completed,
@@ -401,6 +447,18 @@ class FocusTimerEngine(
         return raw.coerceAtLeast(0L)
     }
 
+    private fun isSameBoot(
+        snapshot: ActiveTimerSnapshot,
+        currentBootId: String?,
+        nowEpoch: Long,
+        nowElapsed: Long
+    ): Boolean {
+        if (snapshot.bootId != null && currentBootId != null) {
+            return snapshot.bootId == currentBootId
+        }
+        return shouldUseMonotonicClock(snapshot, nowEpoch, nowElapsed)
+    }
+
     private fun nextCycleIndex(completedFocusCycles: Int, sessionsBeforeLongBreak: Int): Int {
         val target = sessionsBeforeLongBreak.coerceIn(1, 12)
         return (completedFocusCycles % target) + 1
@@ -409,6 +467,7 @@ class FocusTimerEngine(
     companion object {
         const val MIN_CANCELLED_SAVE_SECONDS = 60
         const val MONOTONIC_EPOCH_TOLERANCE_MS = 30_000L
+        private const val CLOCK_REBASE_TOLERANCE_MS = 1_000L
 
         fun formatTime(remainingMillis: Long): String {
             val totalSeconds = ((remainingMillis + 999L) / 1_000L).coerceAtLeast(0L)

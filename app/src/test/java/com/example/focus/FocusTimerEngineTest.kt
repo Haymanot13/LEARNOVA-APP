@@ -11,10 +11,12 @@ import org.junit.Test
 
 private class FakeFocusClock(
     var epoch: Long = 1_700_000_000_000L,
-    var elapsed: Long = 100_000L
+    var elapsed: Long = 100_000L,
+    var boot: String = "boot-a"
 ) : FocusClock {
     override fun epochMillis(): Long = epoch
     override fun elapsedRealtimeMillis(): Long = elapsed
+    override fun bootId(): String = boot
 
     fun advance(millis: Long) {
         epoch += millis
@@ -85,8 +87,12 @@ class FocusTimerEngineTest {
         // Simulate reboot: elapsedRealtime resets lower than saved value, epoch advances 2 minutes
         clock.elapsed = 10_000L
         clock.epoch += 120_000L
+        clock.boot = "boot-b"
 
         assertEquals(180_000L, engine.computeRemainingMillis(started.snapshot))
+        val rebased = engine.reconcile(started.snapshot, settings).snapshot
+        assertEquals("boot-b", rebased.bootId)
+        assertEquals(clock.epoch + 180_000L, rebased.endEpochMillis)
 
         // Simulate epoch passing the end time
         clock.epoch += 200_000L
@@ -145,9 +151,45 @@ class FocusTimerEngineTest {
         // Simulate reboot: uptime later reaches 30s (>= saved 10s), while real wall clock moved 20 minutes forward
         clock.elapsed = 30_000L
         clock.epoch += 20 * 60_000L
+        clock.boot = "boot-b"
 
         assertEquals(5 * 60_000L, engine.computeRemainingMillis(started.snapshot))
         assertEquals(20 * 60_000L, engine.computeElapsedActiveMillis(started.snapshot))
+    }
+
+    @Test
+    fun sameBootForwardClockChangeKeepsMonotonicDeadlineAndRebasesAlarmEpoch() {
+        val clock = FakeFocusClock()
+        val settings = FocusSettings(focusDurationMinutes = 25)
+        val engine = FocusTimerEngine(clock) { "clock-forward" }
+        val started = engine.start(engine.createIdleSnapshot("u1", settings = settings), settings)
+
+        clock.elapsed += 10_000L
+        clock.epoch += 60 * 60_000L
+
+        assertEquals(24 * 60_000L + 50_000L, engine.computeRemainingMillis(started.snapshot))
+        assertEquals(10_000L, engine.computeElapsedActiveMillis(started.snapshot))
+
+        val reconciled = engine.reconcile(started.snapshot, settings)
+        assertEquals(TimerStatus.RUNNING, reconciled.snapshot.status)
+        assertEquals(clock.epoch + reconciled.remainingMillis, reconciled.snapshot.endEpochMillis)
+        assertEquals("boot-a", reconciled.snapshot.bootId)
+    }
+
+    @Test
+    fun sameBootBackwardClockChangeKeepsMonotonicDeadlineAndRebasesAlarmEpoch() {
+        val clock = FakeFocusClock()
+        val settings = FocusSettings(focusDurationMinutes = 25)
+        val engine = FocusTimerEngine(clock) { "clock-backward" }
+        val started = engine.start(engine.createIdleSnapshot("u1", settings = settings), settings)
+
+        clock.elapsed += 10_000L
+        clock.epoch -= 60 * 60_000L
+
+        val reconciled = engine.reconcile(started.snapshot, settings)
+        assertEquals(24 * 60_000L + 50_000L, reconciled.remainingMillis)
+        assertEquals(clock.epoch + reconciled.remainingMillis, reconciled.snapshot.endEpochMillis)
+        assertEquals(10_000L, engine.computeElapsedActiveMillis(reconciled.snapshot))
     }
 
     @Test

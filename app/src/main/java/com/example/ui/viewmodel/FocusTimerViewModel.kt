@@ -7,9 +7,14 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.preferences.FocusPreferencesDataStore
 import com.example.data.repository.FocusSessionRepository
+import com.example.data.db.TopicAttemptDao
+import com.example.data.db.LearnovaDatabase
 import com.example.focus.FocusClock
 import com.example.focus.FocusTimerEngine
+import com.example.focus.FocusTimerTransitionLock
 import com.example.focus.SystemFocusClock
+import com.example.focus.intelligence.FocusIntelligenceEngine
+import com.example.focus.intelligence.FocusRecommendation
 import com.example.model.ActiveTimerSnapshot
 import com.example.model.FocusDailySummary
 import com.example.model.FocusPhase
@@ -18,6 +23,7 @@ import com.example.model.StudySession
 import com.example.model.StudySessionStatus
 import com.example.model.TimerStatus
 import com.example.model.WorkspaceFocusTotal
+import com.example.notification.FocusNotificationManager
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -28,7 +34,6 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
 data class FocusUiState(
@@ -47,7 +52,12 @@ data class FocusUiState(
     val recentSessions: List<StudySession> = emptyList(),
     val workspaceTotals: List<WorkspaceFocusTotal> = emptyList(),
     val isRestoring: Boolean = false,
-    val statusMessage: String? = null
+    val statusMessage: String? = null,
+    val recommendation: FocusRecommendation? = null,
+    val weeklyFocusedSeconds: Int = 0,
+    val averageFocusDurationSeconds: Int = 0,
+    val focusCompletionRate: Float = 0f,
+    val notificationsEnabled: Boolean = true
 ) {
     val formattedRemaining: String get() = FocusTimerEngine.formatTime(remainingMillis)
     val canSaveCancelledSession: Boolean
@@ -64,15 +74,19 @@ class FocusTimerViewModel(
     private val sessionRepository: FocusSessionRepository = FocusSessionRepository(application),
     private val preferencesStore: FocusPreferencesDataStore = FocusPreferencesDataStore(application),
     private val engine: FocusTimerEngine = FocusTimerEngine(SystemFocusClock),
-    private val clock: FocusClock = SystemFocusClock
+    private val clock: FocusClock = SystemFocusClock,
+    private val topicAttemptDao: TopicAttemptDao = LearnovaDatabase.getDatabase(application).topicAttemptDao(),
+    private val notificationManager: FocusNotificationManager = FocusNotificationManager(application)
 ) : AndroidViewModel(application) {
 
-    private val transitionMutex = Mutex()
+    private val transitionMutex = FocusTimerTransitionLock.mutex
+    private val intelligenceEngine = FocusIntelligenceEngine()
 
     private val _uiState = MutableStateFlow(FocusUiState())
     val uiState: StateFlow<FocusUiState> = _uiState.asStateFlow()
 
     private var currentOwnerUid: String = ""
+    private var ownerGeneration: Long = 0L
     private var currentSnapshot: ActiveTimerSnapshot? = null
     private var currentSettings: FocusSettings = FocusSettings()
 
@@ -94,8 +108,38 @@ class FocusTimerViewModel(
      */
     fun setOwnerUid(ownerUid: String) {
         val normalized = ownerUid.trim()
-        if (normalized == currentOwnerUid && (normalized.isNotBlank() || observerJobs.isEmpty())) {
+        if (normalized == currentOwnerUid && normalized.isNotBlank()) {
             return
+        }
+        if (normalized == currentOwnerUid && normalized.isBlank() && observerJobs.isEmpty()) {
+            val generation = ownerGeneration
+            viewModelScope.launch {
+                if (isCurrentOwner("", generation)) {
+                    preferencesStore.saveActiveOwnerUid("")
+                }
+            }
+            return
+        }
+        val previousOwnerUid = currentOwnerUid
+        val previousSnapshot = currentSnapshot
+        ownerGeneration += 1L
+        val newGeneration = ownerGeneration
+        if (
+            normalized != currentOwnerUid &&
+            currentOwnerUid.isNotBlank() &&
+            currentSnapshot?.sessionId?.isNotBlank() == true
+        ) {
+            currentSnapshot?.sessionId?.takeIf { it.isNotBlank() }?.let {
+                notificationManager.cancelAlarm(it)
+            }
+        }
+        if (previousOwnerUid.isNotBlank() && previousSnapshot?.sessionId.isNullOrBlank()) {
+            viewModelScope.launch {
+                val persisted = preferencesStore.getSnapshot(previousOwnerUid)
+                if (currentOwnerUid != previousOwnerUid) {
+                    persisted?.sessionId?.takeIf { it.isNotBlank() }?.let(notificationManager::cancelAlarm)
+                }
+            }
         }
 
         // Stop previous user's timers & observers immediately
@@ -114,11 +158,21 @@ class FocusTimerViewModel(
         currentSettings = FocusSettings()
         _uiState.value = FocusUiState(ownerUid = normalized, isRestoring = normalized.isNotBlank())
 
-        if (normalized.isBlank()) return
+        if (normalized.isBlank()) {
+            viewModelScope.launch {
+                if (isCurrentOwner("", newGeneration)) {
+                    preferencesStore.saveActiveOwnerUid("")
+                }
+            }
+            return
+        }
 
         subscribeToUserData(normalized)
         restoreJob = viewModelScope.launch {
-            restoreAndReconcile(normalized)
+            preferencesStore.saveActiveOwnerUid(normalized)
+            if (isCurrentOwner(normalized, newGeneration)) {
+                restoreAndReconcile(normalized, newGeneration)
+            }
         }
     }
 
@@ -128,21 +182,28 @@ class FocusTimerViewModel(
     fun onAppResumed() {
         val uid = currentOwnerUid
         if (uid.isBlank()) return
+        val generation = ownerGeneration
         refreshDailySummaryIfDayChanged(uid)
         viewModelScope.launch {
-            reconcileLocked(uid)
+            reconcileLocked(uid, generation)
         }
     }
 
     fun selectWorkspace(workspaceId: String) {
         val uid = currentOwnerUid.ifBlank { return }
+        val generation = ownerGeneration
         viewModelScope.launch {
             transitionMutex.withLock {
-                if (uid != currentOwnerUid) return@withLock
+                if (!isCurrentOwner(uid, generation)) return@withLock
                 val snap = ensureSnapshot(uid)
                 val updated = snap.copy(workspaceId = workspaceId)
                 currentSnapshot = updated
                 preferencesStore.saveSnapshot(updated)
+                if (!isCurrentOwner(uid, generation)) return@withLock
+                if (updated.status == TimerStatus.RUNNING) {
+                    notificationManager.schedulePhaseCompletionAlarm(updated)
+                }
+                recomputeRecommendation(uid)
                 publishSnapshot(updated)
             }
         }
@@ -150,23 +211,29 @@ class FocusTimerViewModel(
 
     fun updateTopicName(topicName: String) {
         val uid = currentOwnerUid.ifBlank { return }
+        val generation = ownerGeneration
         viewModelScope.launch {
             transitionMutex.withLock {
-                if (uid != currentOwnerUid) return@withLock
+                if (!isCurrentOwner(uid, generation)) return@withLock
                 val snap = ensureSnapshot(uid)
                 val updated = snap.copy(topicName = topicName)
+                preferencesStore.saveSnapshot(updated)
+                if (!isCurrentOwner(uid, generation)) return@withLock
                 currentSnapshot = updated
                 _uiState.update { it.copy(topicName = topicName) }
-                preferencesStore.saveSnapshot(updated)
+                if (updated.status == TimerStatus.RUNNING) {
+                    notificationManager.schedulePhaseCompletionAlarm(updated)
+                }
             }
         }
     }
 
     fun startOrResume() {
         val uid = currentOwnerUid.ifBlank { return }
+        val generation = ownerGeneration
         viewModelScope.launch {
             transitionMutex.withLock {
-                if (uid != currentOwnerUid) return@withLock
+                if (!isCurrentOwner(uid, generation)) return@withLock
                 val snap = ensureSnapshot(uid)
                 val base = if (snap.status == TimerStatus.PHASE_COMPLETE) {
                     val nextPhase = engine.nextPhaseAfter(
@@ -184,19 +251,29 @@ class FocusTimerViewModel(
                     workspaceId = _uiState.value.selectedWorkspaceId,
                     topicName = _uiState.value.topicName
                 )
-                currentSnapshot = result.snapshot
                 preferencesStore.saveSnapshot(result.snapshot)
+                if (!isCurrentOwner(uid, generation)) {
+                    notificationManager.cancelAlarm(result.snapshot.sessionId)
+                    return@withLock
+                }
+                currentSnapshot = result.snapshot
+                if (result.snapshot.status == TimerStatus.RUNNING) {
+                    notificationManager.schedulePhaseCompletionAlarm(result.snapshot)
+                } else {
+                    notificationManager.cancelAlarm(snap.sessionId)
+                }
                 publishSnapshot(result.snapshot, result.remainingMillis)
-                startTicker(uid)
+                startTicker(uid, generation)
             }
         }
     }
 
     fun pause() {
         val uid = currentOwnerUid.ifBlank { return }
+        val generation = ownerGeneration
         viewModelScope.launch {
             transitionMutex.withLock {
-                if (uid != currentOwnerUid) return@withLock
+                if (!isCurrentOwner(uid, generation)) return@withLock
                 tickerJob?.cancel()
                 tickerJob = null
                 val snap = ensureSnapshot(uid)
@@ -204,8 +281,11 @@ class FocusTimerViewModel(
                 result.sessionToPersist?.let { session ->
                     sessionRepository.recordSession(session)
                 }
-                currentSnapshot = result.snapshot
+                if (!isCurrentOwner(uid, generation)) return@withLock
                 preferencesStore.saveSnapshot(result.snapshot)
+                if (!isCurrentOwner(uid, generation)) return@withLock
+                currentSnapshot = result.snapshot
+                notificationManager.cancelAlarm(snap.sessionId)
                 val msg = if (result.sessionToPersist != null) "Focus session completed and saved!" else null
                 publishSnapshot(result.snapshot, result.remainingMillis, message = msg)
             }
@@ -214,15 +294,18 @@ class FocusTimerViewModel(
 
     fun reset() {
         val uid = currentOwnerUid.ifBlank { return }
+        val generation = ownerGeneration
         viewModelScope.launch {
             transitionMutex.withLock {
-                if (uid != currentOwnerUid) return@withLock
+                if (!isCurrentOwner(uid, generation)) return@withLock
                 tickerJob?.cancel()
                 tickerJob = null
                 val snap = ensureSnapshot(uid)
                 val result = engine.reset(snap, currentSettings)
-                currentSnapshot = result.snapshot
                 preferencesStore.saveSnapshot(result.snapshot)
+                if (!isCurrentOwner(uid, generation)) return@withLock
+                currentSnapshot = result.snapshot
+                notificationManager.cancelAlarm(snap.sessionId)
                 publishSnapshot(result.snapshot, result.remainingMillis, message = "Timer reset.")
             }
         }
@@ -230,15 +313,18 @@ class FocusTimerViewModel(
 
     fun selectPhase(phase: FocusPhase) {
         val uid = currentOwnerUid.ifBlank { return }
+        val generation = ownerGeneration
         viewModelScope.launch {
             transitionMutex.withLock {
-                if (uid != currentOwnerUid) return@withLock
+                if (!isCurrentOwner(uid, generation)) return@withLock
                 tickerJob?.cancel()
                 tickerJob = null
                 val snap = ensureSnapshot(uid)
                 val result = engine.selectPhase(snap, phase, currentSettings)
-                currentSnapshot = result.snapshot
                 preferencesStore.saveSnapshot(result.snapshot)
+                if (!isCurrentOwner(uid, generation)) return@withLock
+                currentSnapshot = result.snapshot
+                notificationManager.cancelAlarm(snap.sessionId)
                 publishSnapshot(result.snapshot, result.remainingMillis)
             }
         }
@@ -246,15 +332,18 @@ class FocusTimerViewModel(
 
     fun skipToNextPhase() {
         val uid = currentOwnerUid.ifBlank { return }
+        val generation = ownerGeneration
         viewModelScope.launch {
             transitionMutex.withLock {
-                if (uid != currentOwnerUid) return@withLock
+                if (!isCurrentOwner(uid, generation)) return@withLock
                 tickerJob?.cancel()
                 tickerJob = null
                 val snap = ensureSnapshot(uid)
                 val result = engine.skipToNextPhase(snap, currentSettings)
-                currentSnapshot = result.snapshot
                 preferencesStore.saveSnapshot(result.snapshot)
+                if (!isCurrentOwner(uid, generation)) return@withLock
+                currentSnapshot = result.snapshot
+                notificationManager.cancelAlarm(snap.sessionId)
                 publishSnapshot(result.snapshot, result.remainingMillis)
             }
         }
@@ -266,15 +355,17 @@ class FocusTimerViewModel(
      */
     fun finishAndSave(notes: String = "") {
         val uid = currentOwnerUid.ifBlank { return }
+        val generation = ownerGeneration
         viewModelScope.launch {
             transitionMutex.withLock {
-                if (uid != currentOwnerUid) return@withLock
+                if (!isCurrentOwner(uid, generation)) return@withLock
                 tickerJob?.cancel()
                 tickerJob = null
                 val snap = ensureSnapshot(uid)
                 val result = engine.finishAndSave(snap, currentSettings, notes = notes)
                 val message = if (result.sessionToPersist != null) {
                     val inserted = sessionRepository.recordSession(result.sessionToPersist)
+                    if (!isCurrentOwner(uid, generation)) return@withLock
                     when {
                         !inserted -> "Session already saved."
                         result.sessionToPersist.status == StudySessionStatus.COMPLETED -> "Focus session completed and saved!"
@@ -283,8 +374,10 @@ class FocusTimerViewModel(
                 } else {
                     "Session ended (under 1 minute not saved)."
                 }
-                currentSnapshot = result.snapshot
                 preferencesStore.saveSnapshot(result.snapshot)
+                if (!isCurrentOwner(uid, generation)) return@withLock
+                currentSnapshot = result.snapshot
+                notificationManager.cancelAlarm(snap.sessionId)
                 publishSnapshot(result.snapshot, result.remainingMillis, message = message)
             }
         }
@@ -292,11 +385,13 @@ class FocusTimerViewModel(
 
     fun updateSettings(newSettings: FocusSettings) {
         val uid = currentOwnerUid.ifBlank { return }
+        val generation = ownerGeneration
         viewModelScope.launch {
             transitionMutex.withLock {
-                if (uid != currentOwnerUid) return@withLock
-                currentSettings = newSettings
+                if (!isCurrentOwner(uid, generation)) return@withLock
                 preferencesStore.saveSettings(uid, newSettings)
+                if (!isCurrentOwner(uid, generation)) return@withLock
+                currentSettings = newSettings
                 val snap = ensureSnapshot(uid)
                 if (snap.status == TimerStatus.IDLE) {
                     val refreshed = engine.createIdleSnapshot(
@@ -307,8 +402,9 @@ class FocusTimerViewModel(
                         topicName = snap.topicName,
                         completedFocusCycles = snap.completedFocusCycles
                     )
-                    currentSnapshot = refreshed
                     preferencesStore.saveSnapshot(refreshed)
+                    if (!isCurrentOwner(uid, generation)) return@withLock
+                    currentSnapshot = refreshed
                     publishSnapshot(refreshed, refreshed.remainingMillisWhenPaused, message = "Focus settings updated.")
                 } else {
                     _uiState.update {
@@ -321,8 +417,11 @@ class FocusTimerViewModel(
 
     fun deleteSession(sessionId: String) {
         val uid = currentOwnerUid.ifBlank { return }
+        val generation = ownerGeneration
         viewModelScope.launch {
-            sessionRepository.deleteSession(uid, sessionId)
+            if (isCurrentOwner(uid, generation)) {
+                sessionRepository.deleteSession(uid, sessionId)
+            }
         }
     }
 
@@ -331,10 +430,11 @@ class FocusTimerViewModel(
     }
 
     private fun subscribeToUserData(ownerUid: String) {
+        val generation = ownerGeneration
         val settingsFlow = preferencesStore.observeSettings(ownerUid)
         observerJobs += viewModelScope.launch {
             settingsFlow.collect { settings ->
-                if (ownerUid != currentOwnerUid) return@collect
+                if (!isCurrentOwner(ownerUid, generation)) return@collect
                 currentSettings = settings
                 _uiState.update { it.copy(settings = settings) }
             }
@@ -344,20 +444,22 @@ class FocusTimerViewModel(
 
         observerJobs += viewModelScope.launch {
             sessionRepository.observeRecentSessions(ownerUid).collect { sessions ->
-                if (ownerUid != currentOwnerUid) return@collect
+                if (!isCurrentOwner(ownerUid, generation)) return@collect
                 _uiState.update { it.copy(recentSessions = sessions) }
+                recomputeRecommendation(ownerUid)
             }
         }
 
         observerJobs += viewModelScope.launch {
             sessionRepository.observeWorkspaceTotals(ownerUid).collect { totals ->
-                if (ownerUid != currentOwnerUid) return@collect
+                if (!isCurrentOwner(ownerUid, generation)) return@collect
                 _uiState.update { it.copy(workspaceTotals = totals) }
             }
         }
     }
 
     private fun refreshDailySummaryIfDayChanged(ownerUid: String, force: Boolean = false) {
+        val generation = ownerGeneration
         val now = clock.epochMillis()
         val todayEpochDay = FocusSessionRepository.localEpochDay(now)
         if (!force && subscribedEpochDay == todayEpochDay && dailySummaryJob?.isActive == true) {
@@ -375,29 +477,89 @@ class FocusTimerViewModel(
                 todayStartEpochMillis = FocusSessionRepository.startOfDayMillis(now),
                 todayEpochDay = todayEpochDay
             ).collect { summary ->
-                if (ownerUid != currentOwnerUid) return@collect
+                if (!isCurrentOwner(ownerUid, generation)) return@collect
                 _uiState.update { it.copy(dailySummary = summary) }
             }
         }
     }
 
-    private suspend fun restoreAndReconcile(ownerUid: String) {
+    private fun recomputeRecommendation(ownerUid: String) {
+        val generation = ownerGeneration
+        viewModelScope.launch {
+            if (!isCurrentOwner(ownerUid, generation)) return@launch
+            val snapshot = ensureSnapshot(ownerUid)
+            val attempts = try {
+                topicAttemptDao.getAttemptsForWorkspace(ownerUid, snapshot.workspaceId)
+            } catch (_: Exception) {
+                emptyList()
+            }
+            if (!isCurrentOwner(ownerUid, generation)) return@launch
+            val sessions = _uiState.value.recentSessions
+            val weekStart = clock.epochMillis() - (7L * 24L * 60L * 60L * 1000L)
+            val weeklyFocusSessions = sessions.filter {
+                it.ownerUid == ownerUid &&
+                    it.workspaceId == snapshot.workspaceId &&
+                    it.phase == com.example.model.FocusPhase.FOCUS &&
+                    it.endedAtMillis >= weekStart
+            }
+            val weeklyFocusedSeconds = weeklyFocusSessions.sumOf { it.actualDurationSeconds }.coerceAtLeast(0)
+            val completedFocusSessions = weeklyFocusSessions.filter {
+                it.status == com.example.model.StudySessionStatus.COMPLETED
+            }
+            val averageFocusDurationSeconds = if (completedFocusSessions.isEmpty()) {
+                0
+            } else {
+                completedFocusSessions.sumOf { it.actualDurationSeconds } / completedFocusSessions.size
+            }
+            val terminalFocusSessions = weeklyFocusSessions.filter {
+                it.status == com.example.model.StudySessionStatus.COMPLETED ||
+                    it.status == com.example.model.StudySessionStatus.CANCELLED
+            }
+            val focusCompletionRate = if (terminalFocusSessions.isEmpty()) {
+                0f
+            } else {
+                completedFocusSessions.size.toFloat() / terminalFocusSessions.size.toFloat()
+            }
+            val recommendation = intelligenceEngine.calculateRecommendation(
+                workspaceId = snapshot.workspaceId,
+                recentSessions = sessions,
+                topicAttempts = attempts,
+                ownerUid = ownerUid
+            )
+            _uiState.update {
+                it.copy(
+                    recommendation = recommendation,
+                    weeklyFocusedSeconds = weeklyFocusedSeconds,
+                    averageFocusDurationSeconds = averageFocusDurationSeconds,
+                    focusCompletionRate = focusCompletionRate
+                )
+            }
+        }
+    }
+
+    private suspend fun restoreAndReconcile(ownerUid: String, generation: Long) {
         transitionMutex.withLock {
-            if (ownerUid != currentOwnerUid) return@withLock
+            if (!isCurrentOwner(ownerUid, generation)) return@withLock
             currentSettings = preferencesStore.getSettings(ownerUid)
+            if (!isCurrentOwner(ownerUid, generation)) return@withLock
             val saved = preferencesStore.getSnapshot(ownerUid)
+            if (!isCurrentOwner(ownerUid, generation)) return@withLock
             val snapshot = saved?.takeIf { it.ownerUid == ownerUid }
                 ?: engine.createIdleSnapshot(ownerUid, FocusPhase.FOCUS, currentSettings)
 
             val reconciled = engine.reconcile(snapshot, currentSettings)
             val message = if (reconciled.sessionToPersist != null) {
                 val inserted = sessionRepository.recordSession(reconciled.sessionToPersist)
+                if (!isCurrentOwner(ownerUid, generation)) return@withLock
                 if (inserted) "Focus session completed while you were away!" else null
             } else {
                 null
             }
 
-            val finalSnapshot = if (reconciled.shouldAutoStartNextPhase && reconciled.snapshot.status == TimerStatus.PHASE_COMPLETE) {
+            val shouldAutoStartNext = reconciled.shouldAutoStartNextPhase ||
+                (reconciled.snapshot.status == TimerStatus.PHASE_COMPLETE &&
+                    engine.shouldAutoStartAfter(reconciled.snapshot.phase, currentSettings))
+            val finalSnapshot = if (shouldAutoStartNext && reconciled.snapshot.status == TimerStatus.PHASE_COMPLETE) {
                 val nextPhase = engine.nextPhaseAfter(
                     completedPhase = reconciled.snapshot.phase,
                     completedFocusCycles = reconciled.snapshot.completedFocusCycles,
@@ -411,23 +573,30 @@ class FocusTimerViewModel(
                 reconciled.snapshot
             }
 
-            currentSnapshot = finalSnapshot
             preferencesStore.saveSnapshot(finalSnapshot)
+            if (!isCurrentOwner(ownerUid, generation)) return@withLock
+            currentSnapshot = finalSnapshot
+            if (finalSnapshot.status == TimerStatus.RUNNING) {
+                notificationManager.schedulePhaseCompletionAlarm(finalSnapshot)
+            } else {
+                notificationManager.cancelAlarm(snapshot.sessionId)
+            }
             publishSnapshot(
                 snapshot = finalSnapshot,
                 remainingMillis = engine.computeRemainingMillis(finalSnapshot),
                 isRestoring = false,
                 message = message
             )
+            recomputeRecommendation(ownerUid)
             if (finalSnapshot.status == TimerStatus.RUNNING) {
-                startTicker(ownerUid)
+                startTicker(ownerUid, generation)
             }
         }
     }
 
-    private suspend fun reconcileLocked(ownerUid: String) {
+    private suspend fun reconcileLocked(ownerUid: String, generation: Long) {
         transitionMutex.withLock {
-            if (ownerUid != currentOwnerUid) return@withLock
+            if (!isCurrentOwner(ownerUid, generation)) return@withLock
             val snap = currentSnapshot ?: return@withLock
             if (snap.status != TimerStatus.RUNNING) return@withLock
 
@@ -437,6 +606,7 @@ class FocusTimerViewModel(
                 tickerJob = null
                 val message = if (result.sessionToPersist != null) {
                     val inserted = sessionRepository.recordSession(result.sessionToPersist)
+                    if (!isCurrentOwner(ownerUid, generation)) return@withLock
                     if (inserted) "Focus session completed and saved!" else null
                 } else {
                     "${snap.phase.label} completed!"
@@ -456,33 +626,47 @@ class FocusTimerViewModel(
                     result.snapshot
                 }
 
-                currentSnapshot = nextSnap
                 preferencesStore.saveSnapshot(nextSnap)
+                if (!isCurrentOwner(ownerUid, generation)) return@withLock
+                currentSnapshot = nextSnap
+                notificationManager.cancelAlarm(snap.sessionId)
+                if (nextSnap.status == TimerStatus.RUNNING) {
+                    notificationManager.schedulePhaseCompletionAlarm(nextSnap)
+                }
                 publishSnapshot(
                     snapshot = nextSnap,
                     remainingMillis = engine.computeRemainingMillis(nextSnap),
                     message = message
                 )
                 if (nextSnap.status == TimerStatus.RUNNING) {
-                    startTicker(ownerUid)
+                    startTicker(ownerUid, generation)
                 }
             } else {
+                if (result.snapshot != snap) {
+                    preferencesStore.saveSnapshot(result.snapshot)
+                    if (!isCurrentOwner(ownerUid, generation)) return@withLock
+                    currentSnapshot = result.snapshot
+                    notificationManager.schedulePhaseCompletionAlarm(result.snapshot)
+                }
                 publishSnapshot(result.snapshot, result.remainingMillis)
             }
         }
     }
 
-    private fun startTicker(ownerUid: String) {
+    private fun startTicker(ownerUid: String, generation: Long) {
         tickerJob?.cancel()
         tickerJob = viewModelScope.launch {
-            while (isActive && ownerUid == currentOwnerUid) {
+            while (isActive && isCurrentOwner(ownerUid, generation)) {
                 delay(TICK_INTERVAL_MS)
-                reconcileLocked(ownerUid)
+                reconcileLocked(ownerUid, generation)
                 val status = currentSnapshot?.status
                 if (status != TimerStatus.RUNNING) break
             }
         }
     }
+
+    private fun isCurrentOwner(ownerUid: String, generation: Long): Boolean =
+        ownerUid == currentOwnerUid && generation == ownerGeneration
 
     private fun ensureSnapshot(ownerUid: String): ActiveTimerSnapshot {
         return currentSnapshot?.takeIf { it.ownerUid == ownerUid }
@@ -511,7 +695,8 @@ class FocusTimerViewModel(
                 completedFocusCycles = snapshot.completedFocusCycles,
                 settings = currentSettings,
                 isRestoring = isRestoring,
-                statusMessage = message
+                statusMessage = message,
+                notificationsEnabled = notificationManager.hasNotificationPermission()
             )
         }
     }

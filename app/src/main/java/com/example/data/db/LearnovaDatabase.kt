@@ -312,29 +312,31 @@ abstract fun studySessionDao(): StudySessionDao
     override fun migrate(db: SupportSQLiteDatabase) {
 
         // Document bookmarks
-        if (!columnExists(db, "documents", "isBookmarked")) {
+        if (tableExists(db, "documents") && !columnExists(db, "documents", "isBookmarked")) {
             db.execSQL(
                 "ALTER TABLE documents ADD COLUMN isBookmarked INTEGER NOT NULL DEFAULT 0"
             )
         }
 
         // Study sessions
-        db.execSQL("""
-            CREATE TABLE IF NOT EXISTS study_sessions (
-                id TEXT NOT NULL PRIMARY KEY,
-                ownerUid TEXT NOT NULL,
-                workspaceId TEXT NOT NULL,
-                topicName TEXT NOT NULL,
-                mode TEXT NOT NULL,
-                plannedDurationSeconds INTEGER NOT NULL,
-                actualDurationSeconds INTEGER NOT NULL,
-                startedAtMillis INTEGER NOT NULL,
-                endedAtMillis INTEGER NOT NULL,
-                status TEXT NOT NULL,
-                cycleIndex INTEGER NOT NULL,
-                notes TEXT NOT NULL DEFAULT ''
-            )
-        """)
+        db.execSQL(
+            """
+                CREATE TABLE IF NOT EXISTS study_sessions (
+                    id TEXT NOT NULL PRIMARY KEY,
+                    ownerUid TEXT NOT NULL,
+                    workspaceId TEXT NOT NULL,
+                    topicName TEXT NOT NULL,
+                    mode TEXT NOT NULL,
+                    plannedDurationSeconds INTEGER NOT NULL,
+                    actualDurationSeconds INTEGER NOT NULL,
+                    startedAtMillis INTEGER NOT NULL,
+                    endedAtMillis INTEGER NOT NULL,
+                    status TEXT NOT NULL,
+                    cycleIndex INTEGER NOT NULL,
+                    notes TEXT NOT NULL DEFAULT ''
+                )
+            """.trimIndent()
+        )
 
         db.execSQL("""
             CREATE INDEX IF NOT EXISTS index_study_sessions_ownerUid_startedAtMillis
@@ -347,23 +349,18 @@ abstract fun studySessionDao(): StudySessionDao
         """)
 
         // File organization
-        if (!columnExists(db, "workspaces", "academicYear")) {
+        if (tableExists(db, "workspaces") && !columnExists(db, "workspaces", "academicYear")) {
             db.execSQL(
                 "ALTER TABLE workspaces ADD COLUMN academicYear TEXT NOT NULL DEFAULT 'Unsorted'"
             )
         }
 
-        if (!columnExists(db, "workspaces", "semester")) {
+        if (tableExists(db, "workspaces") && !columnExists(db, "workspaces", "semester")) {
             db.execSQL(
                 "ALTER TABLE workspaces ADD COLUMN semester TEXT NOT NULL DEFAULT 'Unsorted'"
             )
         }
 
-        if (!columnExists(db, "documents", "fileCategory")) {
-            db.execSQL(
-                "ALTER TABLE documents ADD COLUMN fileCategory TEXT NOT NULL DEFAULT 'Unsorted'"
-            )
-        }
     }
 }
 
@@ -415,6 +412,21 @@ abstract fun studySessionDao(): StudySessionDao
                     }
                 }
                 found
+            } catch (_: Exception) {
+                false
+            } finally {
+                cursor?.close()
+            }
+        }
+
+        private fun tableExists(db: SupportSQLiteDatabase, table: String): Boolean {
+            var cursor: android.database.Cursor? = null
+            return try {
+                cursor = db.query(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+                    arrayOf(table)
+                )
+                cursor.moveToFirst()
             } catch (_: Exception) {
                 false
             } finally {

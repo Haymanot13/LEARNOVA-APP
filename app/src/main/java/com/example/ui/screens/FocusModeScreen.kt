@@ -70,6 +70,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.focus.FocusTimerEngine
+import com.example.focus.intelligence.PostFocusAction
 import com.example.model.FocusDailySummary
 import com.example.model.FocusPhase
 import com.example.model.FocusSettings
@@ -108,7 +109,9 @@ fun FocusModeScreen(
     onFinishAndSave: (String) -> Unit,
     onUpdateSettings: (FocusSettings) -> Unit,
     onDeleteSession: (String) -> Unit,
-    onClearStatusMessage: () -> Unit = {}
+    onClearStatusMessage: () -> Unit = {},
+    onRecommendationAction: (PostFocusAction) -> Unit = {},
+    onRequestNotificationPermission: () -> Unit = {}
 ) {
     var showSettingsDialog by remember { mutableStateOf(false) }
     var showFinishDialog by remember { mutableStateOf(false) }
@@ -486,6 +489,45 @@ fun FocusModeScreen(
                     }
                 }
 
+                uiState.recommendation?.let { recommendation ->
+                    Spacer(modifier = Modifier.height(16.dp))
+                    LearnovaCard(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp)
+                        ) {
+                            Text(
+                                text = "FOCUSFLOW RECOMMENDATION",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "${recommendation.recommendedDurationMinutes} min on ${recommendation.recommendedTopicName}",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text(
+                                text = recommendation.explanation,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            recommendation.suggestedPostFocusAction?.let { action ->
+                                Spacer(modifier = Modifier.height(10.dp))
+                                LearnovaButton(
+                                    text = action.title,
+                                    onClick = { onRecommendationAction(action) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // Course & Topic Selection
@@ -561,6 +603,31 @@ fun FocusModeScreen(
                             shape = RoundedCornerShape(12.dp),
                             modifier = Modifier.fillMaxWidth()
                         )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (uiState.notificationsEnabled) {
+                                    "Notifications enabled"
+                                } else {
+                                    "Notifications disabled"
+                                },
+                                fontSize = 11.sp,
+                                color = if (uiState.notificationsEnabled) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.error
+                                }
+                            )
+                            if (!uiState.notificationsEnabled) {
+                                TextButton(onClick = onRequestNotificationPermission) {
+                                    Text("Enable")
+                                }
+                            }
+                        }
                     }
                 }
 
@@ -623,6 +690,30 @@ fun FocusModeScreen(
                                 label = "Completed",
                                 value = "${uiState.dailySummary.completedSessionsToday}",
                                 icon = Icons.Default.CheckCircle,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            FocusMetricTile(
+                                label = "7-day focus",
+                                value = formatDurationCompact(uiState.weeklyFocusedSeconds),
+                                icon = Icons.Default.Timer,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FocusMetricTile(
+                                label = "Avg. session",
+                                value = formatDurationCompact(uiState.averageFocusDurationSeconds),
+                                icon = Icons.Default.CheckCircle,
+                                modifier = Modifier.weight(1f)
+                            )
+                            FocusMetricTile(
+                                label = "Completion",
+                                value = "${(uiState.focusCompletionRate * 100).toInt()}%",
+                                icon = Icons.Default.LocalFireDepartment,
                                 modifier = Modifier.weight(1f)
                             )
                         }
