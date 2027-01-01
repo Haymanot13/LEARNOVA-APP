@@ -50,17 +50,11 @@ interface DocumentDao {
     @Query("UPDATE documents SET workspaceId = :newWorkspaceId WHERE workspaceId = :oldWorkspaceId")
     suspend fun moveDocumentsToWorkspace(oldWorkspaceId: String, newWorkspaceId: String)
 
-    @Query("UPDATE documents SET workspaceId = :newWorkspaceId WHERE id = :documentId")
-    suspend fun updateDocumentWorkspace(documentId: String, newWorkspaceId: String)
-
-    @Query("UPDATE documents SET fileCategory = :category WHERE id = :documentId")
-    suspend fun updateDocumentCategory(documentId: String, category: String)
-
-    @Query("UPDATE documents SET title = :newTitle WHERE id = :documentId")
-    suspend fun updateDocumentTitle(documentId: String, newTitle: String)
-
     @Query("SELECT COUNT(*) FROM documents WHERE workspaceId = :workspaceId")
     suspend fun getDocumentCountForWorkspace(workspaceId: String): Int
+
+    @Query("UPDATE documents SET isBookmarked = :isBookmarked WHERE id = :id")
+    suspend fun updateDocumentBookmark(id: String, isBookmarked: Boolean)
 }
 
 @Dao
@@ -79,9 +73,6 @@ interface DocumentChunkDao {
 
     @Query("DELETE FROM document_chunks WHERE documentId = :documentId")
     suspend fun deleteChunksForDocument(documentId: String)
-
-    @Query("UPDATE document_chunks SET workspaceId = :newWorkspaceId WHERE documentId = :documentId")
-    suspend fun updateChunkWorkspaces(documentId: String, newWorkspaceId: String)
 }
 
 @Dao
@@ -184,9 +175,6 @@ interface DocumentEmbeddingDao {
 
     @Query("DELETE FROM document_embeddings WHERE documentId = :documentId")
     suspend fun deleteEmbeddingsForDocument(documentId: String)
-
-    @Query("UPDATE document_embeddings SET workspaceId = :newWorkspaceId WHERE documentId = :documentId")
-    suspend fun updateEmbeddingWorkspaces(documentId: String, newWorkspaceId: String)
 }
 
 @Dao
@@ -202,9 +190,6 @@ interface TopicAttemptDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAttempts(attempts: List<TopicAttemptEntity>)
-
-    @Query("UPDATE topic_attempts SET workspaceId = :newWorkspaceId WHERE documentId = :documentId")
-    suspend fun updateTopicAttemptWorkspaces(documentId: String, newWorkspaceId: String)
 }
 
 @Dao
@@ -220,4 +205,67 @@ interface AnsweredQuestionDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAnsweredQuestions(questions: List<AnsweredQuestionEntity>)
+}
+
+data class WorkspaceFocusTotalRow(
+    val workspaceId: String,
+    val totalFocusedSeconds: Int,
+    val sessionCount: Int
+)
+
+@Dao
+interface StudySessionDao {
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertSession(session: StudySessionEntity): Long
+
+    @Query("SELECT * FROM study_sessions WHERE ownerUid = :ownerUid ORDER BY endedAtMillis DESC LIMIT :limit")
+    fun observeRecentSessions(ownerUid: String, limit: Int = 50): Flow<List<StudySessionEntity>>
+
+    @Query(
+        """
+        SELECT * FROM study_sessions
+        WHERE ownerUid = :ownerUid AND mode = 'FOCUS' AND status = 'COMPLETED'
+        ORDER BY endedAtMillis DESC
+        """
+    )
+    fun observeCompletedFocusSessions(ownerUid: String): Flow<List<StudySessionEntity>>
+
+    @Query(
+        """
+        SELECT * FROM study_sessions
+        WHERE ownerUid = :ownerUid AND mode = 'FOCUS' AND endedAtMillis >= :sinceMillis
+        ORDER BY endedAtMillis DESC
+        """
+    )
+    fun observeFocusSessionsSince(ownerUid: String, sinceMillis: Long): Flow<List<StudySessionEntity>>
+
+    @Query(
+        """
+        SELECT workspaceId,
+               COALESCE(SUM(actualDurationSeconds), 0) AS totalFocusedSeconds,
+               COUNT(*) AS sessionCount
+        FROM study_sessions
+        WHERE ownerUid = :ownerUid AND mode = 'FOCUS'
+        GROUP BY workspaceId
+        """
+    )
+    fun observeWorkspaceFocusTotals(ownerUid: String): Flow<List<WorkspaceFocusTotalRow>>
+
+    @Query("SELECT * FROM study_sessions WHERE ownerUid = :ownerUid AND id = :sessionId LIMIT 1")
+    suspend fun getSessionById(ownerUid: String, sessionId: String): StudySessionEntity?
+
+    @Query("SELECT * FROM study_sessions WHERE ownerUid = :ownerUid ORDER BY endedAtMillis DESC")
+    suspend fun getAllSessionsForUser(ownerUid: String): List<StudySessionEntity>
+
+    @Query(
+        """
+        SELECT COALESCE(SUM(actualDurationSeconds), 0)
+        FROM study_sessions
+        WHERE ownerUid = :ownerUid AND workspaceId = :workspaceId AND mode = 'FOCUS'
+        """
+    )
+    suspend fun getTotalFocusedSecondsForWorkspace(ownerUid: String, workspaceId: String): Int
+
+    @Query("DELETE FROM study_sessions WHERE ownerUid = :ownerUid AND id = :sessionId")
+    suspend fun deleteSession(ownerUid: String, sessionId: String)
 }

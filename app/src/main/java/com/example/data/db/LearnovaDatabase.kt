@@ -20,7 +20,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PendingMaterialSyncEntity::class,
         DocumentEmbeddingEntity::class,
         AnsweredQuestionEntity::class,
-        TopicAttemptEntity::class
+        TopicAttemptEntity::class,
+        StudySessionEntity::class
     ],
     version = 7,
     exportSchema = false
@@ -38,6 +39,7 @@ abstract class LearnovaDatabase : RoomDatabase() {
     abstract fun documentEmbeddingDao(): DocumentEmbeddingDao
     abstract fun answeredQuestionDao(): AnsweredQuestionDao
     abstract fun topicAttemptDao(): TopicAttemptDao
+    abstract fun studySessionDao(): StudySessionDao
 
     companion object {
         @Volatile
@@ -214,14 +216,35 @@ abstract class LearnovaDatabase : RoomDatabase() {
                     )
                     """.trimIndent()
                 )
-                if (!columnExists(db, "workspaces", "academicYear")) {
+                if (tableExists(db, "documents") && !columnExists(db, "documents", "isBookmarked")) {
+                    db.execSQL("ALTER TABLE documents ADD COLUMN isBookmarked INTEGER NOT NULL DEFAULT 0")
+                }
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS study_sessions (
+                        id TEXT NOT NULL PRIMARY KEY,
+                        ownerUid TEXT NOT NULL,
+                        workspaceId TEXT NOT NULL,
+                        topicName TEXT NOT NULL,
+                        mode TEXT NOT NULL,
+                        plannedDurationSeconds INTEGER NOT NULL,
+                        actualDurationSeconds INTEGER NOT NULL,
+                        startedAtMillis INTEGER NOT NULL,
+                        endedAtMillis INTEGER NOT NULL,
+                        status TEXT NOT NULL,
+                        cycleIndex INTEGER NOT NULL,
+                        notes TEXT NOT NULL DEFAULT ''
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_study_sessions_ownerUid_startedAtMillis ON study_sessions (ownerUid, startedAtMillis)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_study_sessions_ownerUid_workspaceId ON study_sessions (ownerUid, workspaceId)")
+
+                if (tableExists(db, "workspaces") && !columnExists(db, "workspaces", "academicYear")) {
                     db.execSQL("ALTER TABLE workspaces ADD COLUMN academicYear TEXT NOT NULL DEFAULT 'Unsorted'")
                 }
-                if (!columnExists(db, "workspaces", "semester")) {
+                if (tableExists(db, "workspaces") && !columnExists(db, "workspaces", "semester")) {
                     db.execSQL("ALTER TABLE workspaces ADD COLUMN semester TEXT NOT NULL DEFAULT 'Unsorted'")
-                }
-                if (!columnExists(db, "documents", "fileCategory")) {
-                    db.execSQL("ALTER TABLE documents ADD COLUMN fileCategory TEXT NOT NULL DEFAULT 'Unsorted'")
                 }
             }
         }
@@ -292,12 +315,6 @@ abstract class LearnovaDatabase : RoomDatabase() {
             }
         }
 
-        internal val MIGRATION_6_7_to_7 = object : Migration(6, 7) {
-            override fun migrate(db: SupportSQLiteDatabase) {
-                MIGRATION_6_7.migrate(db)
-            }
-        }
-
         private fun columnExists(db: SupportSQLiteDatabase, table: String, column: String): Boolean {
             var cursor: android.database.Cursor? = null
             return try {
@@ -318,6 +335,21 @@ abstract class LearnovaDatabase : RoomDatabase() {
             }
         }
 
+        private fun tableExists(db: SupportSQLiteDatabase, table: String): Boolean {
+            var cursor: android.database.Cursor? = null
+            return try {
+                cursor = db.query(
+                    "SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?",
+                    arrayOf(table)
+                )
+                cursor.moveToFirst()
+            } catch (_: Exception) {
+                false
+            } finally {
+                cursor?.close()
+            }
+        }
+
         fun getDatabase(context: Context): LearnovaDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -330,7 +362,7 @@ abstract class LearnovaDatabase : RoomDatabase() {
                         MIGRATION_3_4, MIGRATION_4_5, MIGRATION_1_5, MIGRATION_5_6,
                         MIGRATION_1_6, MIGRATION_2_6, MIGRATION_3_6, MIGRATION_4_6,
                         MIGRATION_6_7, MIGRATION_1_7, MIGRATION_2_7, MIGRATION_3_7,
-                        MIGRATION_4_7, MIGRATION_5_7, MIGRATION_6_7_to_7
+                        MIGRATION_4_7, MIGRATION_5_7
                     )
                     .build()
                 INSTANCE = instance

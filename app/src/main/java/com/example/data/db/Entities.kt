@@ -1,6 +1,7 @@
 package com.example.data.db
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "workspaces")
@@ -15,8 +16,8 @@ data class WorkspaceEntity(
     val quizCount: Int,
     val lastStudied: String,
     val isPinned: Boolean,
-    val academicYear: String = "Unsorted",
-    val semester: String = "Unsorted"
+    val academicYear: String = "2026",
+    val semester: String = "Semester II"
 )
 
 @Entity(tableName = "documents")
@@ -34,7 +35,7 @@ data class DocumentEntity(
     val localFilePath: String = "",
     val fileSizeBytes: Long = 0L,
     val chapterNumber: Int = 1,
-    val fileCategory: String = "Unsorted"
+    val isBookmarked: Boolean = false
 )
 
 @Entity(tableName = "document_chunks")
@@ -161,4 +162,26 @@ data class TopicAttemptEntity(
     val topicName: String,
     val isCorrect: Boolean,
     val timestamp: Long
+)
+
+@Entity(
+    tableName = "study_sessions",
+    indices = [
+        Index(value = ["ownerUid", "startedAtMillis"]),
+        Index(value = ["ownerUid", "workspaceId"])
+    ]
+)
+data class StudySessionEntity(
+    @PrimaryKey val id: String,
+    val ownerUid: String,
+    val workspaceId: String,
+    val topicName: String,
+    val mode: String,
+    val plannedDurationSeconds: Int,
+    val actualDurationSeconds: Int,
+    val startedAtMillis: Long,
+    val endedAtMillis: Long,
+    val status: String,
+    val cycleIndex: Int,
+    val notes: String = ""
 )

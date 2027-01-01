@@ -95,9 +95,8 @@ class TopicWeaknessTest {
                 LearnovaDatabase.MIGRATION_1_5,
                 LearnovaDatabase.MIGRATION_5_6,
                 LearnovaDatabase.MIGRATION_1_6,
-                LearnovaDatabase.MIGRATION_5_7,
                 LearnovaDatabase.MIGRATION_6_7,
-                LearnovaDatabase.MIGRATION_1_7
+                LearnovaDatabase.MIGRATION_5_7
             )
             .allowMainThreadQueries()
             .build()

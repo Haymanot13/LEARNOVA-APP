@@ -1,7 +1,6 @@
 package com.example.data.repository
 
 import android.content.Context
-import androidx.room.withTransaction
 import com.example.data.db.DocumentChunkEntity
 import com.example.data.db.DocumentEntity
 import com.example.data.db.LearnovaDatabase
@@ -741,6 +740,10 @@ $wordLimitContext
         db.documentChunkDao().deleteChunksForDocument(documentId)
     }
 
+    suspend fun toggleDocumentBookmark(documentId: String, isBookmarked: Boolean) {
+        db.documentDao().updateDocumentBookmark(documentId, isBookmarked)
+    }
+
     private fun formatBytes(bytes: Long): String = when {
         bytes < 1024L -> "$bytes B"
         bytes < 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0)
@@ -960,58 +963,8 @@ $wordLimitContext
         localFilePath = localFilePath,
         fileSizeBytes = fileSizeBytes,
         chapterNumber = chapterNumber,
-        fileCategory = fileCategory
+        isBookmarked = isBookmarked
     )
-
-    suspend fun moveDocument(documentId: String, newWorkspaceId: String) {
-        db.withTransaction {
-            db.documentDao().updateDocumentWorkspace(documentId, newWorkspaceId)
-            db.documentChunkDao().updateChunkWorkspaces(documentId, newWorkspaceId)
-            db.documentEmbeddingDao().updateEmbeddingWorkspaces(documentId, newWorkspaceId)
-            db.topicAttemptDao().updateTopicAttemptWorkspaces(documentId, newWorkspaceId)
-        }
-    }
-
-    suspend fun updateDocumentCategory(documentId: String, category: String) {
-        db.documentDao().updateDocumentCategory(documentId, category)
-    }
-
-    suspend fun updateDocumentTitle(documentId: String, newTitle: String) {
-        db.documentDao().updateDocumentTitle(documentId, newTitle)
-    }
-
-    suspend fun deleteDocumentCompletely(documentId: String) {
-        val doc = db.documentDao().getDocumentById(documentId)
-        if (doc != null && doc.localFilePath.isNotBlank()) {
-            try {
-                val file = java.io.File(doc.localFilePath)
-                if (file.exists()) {
-                    file.delete()
-                }
-            } catch (_: Exception) {}
-        }
-        db.withTransaction {
-            db.documentChunkDao().deleteChunksForDocument(documentId)
-            db.documentEmbeddingDao().deleteEmbeddingsForDocument(documentId)
-            db.documentDao().deleteDocument(documentId)
-        }
-    }
-
-    fun getLastSelectedYear(ownerUid: String): String {
-        return prefs.getString("last_year_$ownerUid", "Unsorted") ?: "Unsorted"
-    }
-
-    fun setLastSelectedYear(ownerUid: String, year: String) {
-        prefs.edit().putString("last_year_$ownerUid", year).apply()
-    }
-
-    fun getLastSelectedSemester(ownerUid: String): String {
-        return prefs.getString("last_semester_$ownerUid", "Unsorted") ?: "Unsorted"
-    }
-
-    fun setLastSelectedSemester(ownerUid: String, semester: String) {
-        prefs.edit().putString("last_semester_$ownerUid", semester).apply()
-    }
 
     private fun DocumentChunkEntity.toDomain() = DocumentChunk(
         id = id,
