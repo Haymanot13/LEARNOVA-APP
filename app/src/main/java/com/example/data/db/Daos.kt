@@ -50,6 +50,15 @@ interface DocumentDao {
     @Query("UPDATE documents SET workspaceId = :newWorkspaceId WHERE workspaceId = :oldWorkspaceId")
     suspend fun moveDocumentsToWorkspace(oldWorkspaceId: String, newWorkspaceId: String)
 
+    @Query("UPDATE documents SET workspaceId = :newWorkspaceId WHERE id = :documentId")
+    suspend fun updateDocumentWorkspace(documentId: String, newWorkspaceId: String)
+
+    @Query("UPDATE documents SET fileCategory = :category WHERE id = :documentId")
+    suspend fun updateDocumentCategory(documentId: String, category: String)
+
+    @Query("UPDATE documents SET title = :newTitle WHERE id = :documentId")
+    suspend fun updateDocumentTitle(documentId: String, newTitle: String)
+
     @Query("SELECT COUNT(*) FROM documents WHERE workspaceId = :workspaceId")
     suspend fun getDocumentCountForWorkspace(workspaceId: String): Int
 }
@@ -70,6 +79,9 @@ interface DocumentChunkDao {
 
     @Query("DELETE FROM document_chunks WHERE documentId = :documentId")
     suspend fun deleteChunksForDocument(documentId: String)
+
+    @Query("UPDATE document_chunks SET workspaceId = :newWorkspaceId WHERE documentId = :documentId")
+    suspend fun updateChunkWorkspaces(documentId: String, newWorkspaceId: String)
 }
 
 @Dao
@@ -172,6 +184,27 @@ interface DocumentEmbeddingDao {
 
     @Query("DELETE FROM document_embeddings WHERE documentId = :documentId")
     suspend fun deleteEmbeddingsForDocument(documentId: String)
+
+    @Query("UPDATE document_embeddings SET workspaceId = :newWorkspaceId WHERE documentId = :documentId")
+    suspend fun updateEmbeddingWorkspaces(documentId: String, newWorkspaceId: String)
+}
+
+@Dao
+interface TopicAttemptDao {
+    @Query("SELECT * FROM topic_attempts WHERE ownerUid = :ownerUid AND workspaceId = :workspaceId")
+    suspend fun getAttemptsForWorkspace(ownerUid: String, workspaceId: String): List<TopicAttemptEntity>
+
+    @Query("SELECT * FROM topic_attempts WHERE ownerUid = :ownerUid AND workspaceId = :workspaceId AND documentId = :documentId AND topicName = :topicName ORDER BY timestamp ASC")
+    suspend fun getAttemptsForTopic(ownerUid: String, workspaceId: String, documentId: String, topicName: String): List<TopicAttemptEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAttempt(attempt: TopicAttemptEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAttempts(attempts: List<TopicAttemptEntity>)
+
+    @Query("UPDATE topic_attempts SET workspaceId = :newWorkspaceId WHERE documentId = :documentId")
+    suspend fun updateTopicAttemptWorkspaces(documentId: String, newWorkspaceId: String)
 }
 
 @Dao

@@ -48,7 +48,8 @@ data class Document(
     val excerpt: String = "",
     val localFilePath: String = "",
     val fileSizeBytes: Long = 0L,
-    val chapterNumber: Int = 1
+    val chapterNumber: Int = 1,
+    val fileCategory: String = "Unsorted"
 )
 
 data class DocumentChunk(
@@ -109,7 +110,10 @@ data class QuizQuestion(
     val explanation: String,
     val slideCitation: String,
     val subtreeDiagram: String? = null,
-    val userSelectedIndex: Int? = null
+    val userSelectedIndex: Int? = null,
+    val documentId: String = "",
+    val chunkId: String = "",
+    val topicName: String = ""
 )
 
 data class QuizAttempt(

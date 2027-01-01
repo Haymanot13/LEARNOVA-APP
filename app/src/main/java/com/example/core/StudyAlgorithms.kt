@@ -139,7 +139,10 @@ object QuizGenerator {
                     options = finalOptions,
                     correctIndex = finalCorrect,
                     explanation = "Explanation: $sentence (Grounded in ${chunk.documentTitle}, Page/Slide ${chunk.pageNumber}).",
-                    slideCitation = "${chunk.documentTitle} p.${chunk.pageNumber}"
+                    slideCitation = "${chunk.documentTitle} p.${chunk.pageNumber}",
+                    documentId = chunk.documentId,
+                    chunkId = chunk.id,
+                    topicName = TopicWeaknessEngine.normalizeTopic(chunk.heading)
                 )
             )
         }

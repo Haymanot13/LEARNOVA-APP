@@ -1,6 +1,7 @@
 package com.example.data.repository
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.example.data.db.DocumentChunkEntity
 import com.example.data.db.DocumentEntity
 import com.example.data.db.LearnovaDatabase
@@ -23,6 +24,10 @@ import com.example.model.Workspace
 import com.google.firebase.Firebase
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.GenerativeBackend
+import com.example.core.TopicWeaknessEngine
+import com.example.core.TopicWeaknessItem
+import com.example.data.db.TopicAttemptEntity
+import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -776,13 +781,39 @@ $wordLimitContext
 
     fun submitQuizAnswers(quizId: String, selectedAnswers: Map<Int, Int>) {
         val currentQuiz = _activeQuiz.value ?: return
+        val wsId = _currentWorkspaceId.value
+        val userId = FirebaseAuth.getInstance().currentUser?.uid ?: "local_student"
         var correctCount = 0
+        val attemptEntities = mutableListOf<TopicAttemptEntity>()
+        val currentTime = System.currentTimeMillis()
+
         for ((idx, selected) in selectedAnswers) {
             val q = currentQuiz.questions.getOrNull(idx)
-            if (q != null && q.correctIndex == selected) {
-                correctCount++
+            if (q != null) {
+                val isCorrect = q.correctIndex == selected
+                if (isCorrect) correctCount++
+                val docId = q.documentId.ifBlank { "legacy_doc" }
+                val topicName = TopicWeaknessEngine.normalizeTopic(q.topicName.ifBlank { "General" })
+                attemptEntities.add(
+                    TopicAttemptEntity(
+                        id = "att_${UUID.randomUUID()}",
+                        ownerUid = userId,
+                        workspaceId = wsId,
+                        documentId = docId,
+                        topicName = topicName,
+                        isCorrect = isCorrect,
+                        timestamp = currentTime + idx
+                    )
+                )
             }
         }
+
+        scope.launch {
+            if (attemptEntities.isNotEmpty() && wsId.isNotBlank()) {
+                db.topicAttemptDao().insertAttempts(attemptEntities)
+            }
+        }
+
         val score = if (currentQuiz.questions.isNotEmpty()) (correctCount * 100) / currentQuiz.questions.size else 80
         val attempt = QuizAttempt(
             quizId = quizId,
@@ -797,7 +828,6 @@ $wordLimitContext
         _activeQuiz.value = currentQuiz.copy(lastScorePercent = score)
 
         val uid = FirebaseAuth.getInstance().currentUser?.uid
-        val wsId = _currentWorkspaceId.value
         if (uid != null) {
             scope.launch {
                 val answeredEntities = currentQuiz.questions.mapIndexed { idx, q ->
@@ -845,6 +875,57 @@ $wordLimitContext
         return WeaknessCalculator.calculateWeakness(records, knownTopics)
     }
 
+    suspend fun getWeakTopicsForCurrentWorkspace(): List<TopicWeaknessItem> {
+        val wsId = _currentWorkspaceId.value
+        if (wsId.isBlank()) return emptyList()
+        val userId = FirebaseAuth.getInstance().currentUser?.uid ?: "local_student"
+
+        val docs = db.documentDao().getDocumentsByWorkspace(wsId).first()
+        val chunks = db.documentChunkDao().getChunksByWorkspace(wsId)
+        val docTitleMap = docs.associate { it.id to it.title }
+
+        val topicKeys = mutableSetOf<Pair<String, String>>()
+        for (chunk in chunks) {
+            val docId = chunk.documentId.ifBlank { "legacy_doc" }
+            val topic = TopicWeaknessEngine.normalizeTopic(chunk.heading)
+            topicKeys.add(docId to topic)
+        }
+
+        val items = mutableListOf<TopicWeaknessItem>()
+        for ((docId, topicName) in topicKeys) {
+            val attempts = db.topicAttemptDao().getAttemptsForTopic(userId, wsId, docId, topicName)
+            val isCorrectList = attempts.map { it.isCorrect }
+            val weakness = TopicWeaknessEngine.calculateWeakness(isCorrectList)
+            val docTitle = docTitleMap[docId] ?: "Study Material"
+            items.add(
+                TopicWeaknessItem(
+                    documentId = docId,
+                    documentTitle = docTitle,
+                    topicName = topicName,
+                    weakness = weakness,
+                    attemptCount = attempts.size,
+                    lastAttemptTimestamp = attempts.lastOrNull()?.timestamp ?: 0L
+                )
+            )
+        }
+
+        return items.sortedByDescending { it.weakness }
+    }
+
+    suspend fun getPlannerTopicsForCurrentWorkspace(defaultMinutesPerTopic: Int = 30): List<com.example.planner.PlannerTopic> {
+        val weakItems = getWeakTopicsForCurrentWorkspace()
+        if (weakItems.isEmpty()) {
+            return listOf(com.example.planner.PlannerTopic(name = "General Study", weakness = 1.0, minutesLeft = 60))
+        }
+        return weakItems.map { item ->
+            com.example.planner.PlannerTopic(
+                name = "${item.documentTitle}: ${item.topicName}",
+                weakness = item.weakness,
+                minutesLeft = if (item.attemptCount == 0) defaultMinutesPerTopic else (item.weakness * defaultMinutesPerTopic).toInt().coerceAtLeast(15)
+            )
+        }
+    }
+
     private suspend fun seedInitialDataIfEmpty() {
         // No automatic demo data seeding for real student accounts
     }
@@ -878,8 +959,59 @@ $wordLimitContext
         excerpt = excerpt,
         localFilePath = localFilePath,
         fileSizeBytes = fileSizeBytes,
-        chapterNumber = chapterNumber
+        chapterNumber = chapterNumber,
+        fileCategory = fileCategory
     )
+
+    suspend fun moveDocument(documentId: String, newWorkspaceId: String) {
+        db.withTransaction {
+            db.documentDao().updateDocumentWorkspace(documentId, newWorkspaceId)
+            db.documentChunkDao().updateChunkWorkspaces(documentId, newWorkspaceId)
+            db.documentEmbeddingDao().updateEmbeddingWorkspaces(documentId, newWorkspaceId)
+            db.topicAttemptDao().updateTopicAttemptWorkspaces(documentId, newWorkspaceId)
+        }
+    }
+
+    suspend fun updateDocumentCategory(documentId: String, category: String) {
+        db.documentDao().updateDocumentCategory(documentId, category)
+    }
+
+    suspend fun updateDocumentTitle(documentId: String, newTitle: String) {
+        db.documentDao().updateDocumentTitle(documentId, newTitle)
+    }
+
+    suspend fun deleteDocumentCompletely(documentId: String) {
+        val doc = db.documentDao().getDocumentById(documentId)
+        if (doc != null && doc.localFilePath.isNotBlank()) {
+            try {
+                val file = java.io.File(doc.localFilePath)
+                if (file.exists()) {
+                    file.delete()
+                }
+            } catch (_: Exception) {}
+        }
+        db.withTransaction {
+            db.documentChunkDao().deleteChunksForDocument(documentId)
+            db.documentEmbeddingDao().deleteEmbeddingsForDocument(documentId)
+            db.documentDao().deleteDocument(documentId)
+        }
+    }
+
+    fun getLastSelectedYear(ownerUid: String): String {
+        return prefs.getString("last_year_$ownerUid", "Unsorted") ?: "Unsorted"
+    }
+
+    fun setLastSelectedYear(ownerUid: String, year: String) {
+        prefs.edit().putString("last_year_$ownerUid", year).apply()
+    }
+
+    fun getLastSelectedSemester(ownerUid: String): String {
+        return prefs.getString("last_semester_$ownerUid", "Unsorted") ?: "Unsorted"
+    }
+
+    fun setLastSelectedSemester(ownerUid: String, semester: String) {
+        prefs.edit().putString("last_semester_$ownerUid", semester).apply()
+    }
 
     private fun DocumentChunkEntity.toDomain() = DocumentChunk(
         id = id,
